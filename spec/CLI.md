@@ -1457,13 +1457,22 @@ folder where that is missing). It exits 0 whatever it finds.
 - **The repair.** Inside the home folder, `look` runs `ls -lR` (`ls -l` for a file) and `repair` runs
   `chown -R <uid>` (`chown` for a file), `<uid>` being the user's own uid, which needs no lookup in the user
   database. The group is left as it is. Each is written as
-  `(cd -P '<folder>' && [ "$(pwd -P)" = '<folder>' ] && <command> './<name>')`: `<folder>` is the folder
-  that holds the path, with no symbolic link in it, and `<name>` is the path's last part, each in single
-  quotes. The folder and every folder above it, up to the finding, are the user's (the walk up stops at the
-  first one that is), so the user could swap one for a symbolic link to another account's folder holding
-  a file or folder of the same name before root runs the command. The command then stops at the
-  `pwd -P` check and changes nothing. Past the check it names the finding by its name alone, so no folder
-  above it is looked up again. It runs in a subshell, and leaves root's shell where it was. The folder may hold another program's files by now
+
+  ```
+  (cd -P '<folder>' && [ "$(/bin/pwd -P && echo .)" = "$(printf '%s\n.' '<folder>')" ] && <command> './<name>')
+  ```
+
+  `<folder>` is the folder that holds the path, with no symbolic link in it, and `<name>` is the path's
+  last part, each in single quotes. The folder and every folder above it, up to the finding, are the
+  user's (the walk up stops at the first one that is), so the user could swap one for a symbolic link to
+  another account's folder holding a file or folder of the same name before root runs the command. The
+  command then stops at the check and changes nothing. The check asks the kernel which folder the shell is
+  in: `/bin/pwd -P` is a program that calls `getcwd`, where a shell's own `pwd -P` may answer from the path
+  it saved at `cd` (bash's does). The `.` after each side keeps the newlines at the end of a folder's name,
+  which `$(...)` would drop. Past the check the command names the finding by its name alone, so no folder
+  above it is looked up again, and a swap made then moves only the folder the shell is in, which is the
+  user's. It runs in a subshell, and leaves root's shell where it was. It is the same in `sh`, bash, zsh
+  and dash. The folder may hold another program's files by now
   (a `~/.config` root made), so a person runs `look` first. Outside the home folder it suggests no
   command (`outside_home`): whether another program needs that folder as it is is a person's call.
 - The text form writes one finding per line, `look` and `repair` indented below it, or "every folder and
