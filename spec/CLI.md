@@ -591,7 +591,7 @@ drain: a signal (`SIGTERM`, `SIGHUP` or Ctrl-C), the end of standard input, or a
 
 `profile check` writes one of these for each folder or file it finds, by path, or one `ok` when it finds none
 (section 17). `not_yours` is inside the home folder and owned by another user (`uid`; root is 0); `look`
-and `repair` are command lines for a person to run as root, with the path in single quotes: `look` shows
+and `repair` are command lines for a person to run as root, in the form section 17 gives: `look` shows
 what is there, and `repair` gives it to the user. A shell shows them, and never runs them. `outside_home`
 is the same outside the home folder, where the host suggests no repair. `unreadable` cannot be looked at:
 a folder above it refuses the user (above a profile folder, it is written only when no folder above it is
@@ -1478,8 +1478,9 @@ that root owns, mode 0700 or 0600, so that the user's own commands fail with `Pe
 ([decisions/0004-running-as-root.md](../decisions/0004-running-as-root.md), 1.2 and 4.3). `profile check`,
 run as the user, finds them and says how to repair each one. It changes nothing (the repair needs root,
 and the host never runs as root: as root it is refused, as every verb is), takes no lock, sends nothing,
-and writes nothing but its line in the run record (section 16: like every command, it makes the state
-folder where that is missing). It exits 0 whatever it finds.
+and writes nothing but its line in the run record (section 16). Writing that line, as every command does,
+makes the state folder and each missing folder above it, each at mode 0700, and sets the state folder to
+mode 0700 where it was there already, whatever mode it had. It exits 0 whatever it finds.
 
 - **Which folders.** The profile's config folder, and its state folder where that is not inside the config
   folder. Each is resolved as every verb resolves it (`HOME` where it is absolute, an absolute
@@ -1487,7 +1488,9 @@ folder where that is missing). It exits 0 whatever it finds.
   symbolic link followed, since the host follows them too. A finding's `path` is the resolved one; `ok`
   names the two folders as every verb names them, before symbolic links are followed.
 - **Above each folder.** It looks at the folder and each folder above it, up to the first one the user
-  owns, and never at the home folder or above it. A missing folder is not reported: the host makes it. Of
+  owns, never at `/`, and, for a folder inside the home folder, never at the home folder or above it. For a
+  folder outside the home folder, the highest folder another user owns is written as `outside_home` even
+  where it holds the home folder (`/home` or `/Users`). A missing folder is not reported: the host makes it. Of
   the folders another user owns, it writes the highest, since `chown -R` of it repairs the ones below. A
   folder that cannot be looked at because the one above it refuses the user is written as `unreadable` only
   when no folder above it is another user's.
@@ -1495,10 +1498,29 @@ folder where that is missing). It exits 0 whatever it finds.
   owns is written, and nothing inside it is looked at; one that cannot be looked at is `unreadable`. A
   symbolic link is not followed into, and its own owner does not matter; what it points to, which the host
   follows (a `policy.toml` linked to a file kept elsewhere), is looked at as the folder or file it is, and
-  written by its own resolved path.
-- **The repair.** Inside the home folder, `look` is `ls -lR '<path>'` (`ls -l` for a file) and `repair` is
-  `chown -R <uid> '<path>'` (`chown` for a file), `<uid>` being the user's own uid, which needs no lookup
-  in the user database. The group is left as it is. The folder may hold another program's files by now
+  written by its own resolved path, unless that is the home folder or a folder above it (a link to `/`),
+  which is never written for a link.
+- **The repair.** Inside the home folder, `look` runs `ls -lR` (`ls -l` for a file) and `repair` runs
+  `chown -R <uid>` (`chown -h` for a file), `<uid>` being the user's own uid, which needs no lookup in the
+  user database. `-h` changes a symbolic link itself, never the file it points to, so that a file swapped
+  for a link before root runs `repair` gives root's `chown` nothing else. The group is left as it is. Each
+  is written as
+
+  ```
+  (cd -P '<folder>' && [ "$(/bin/pwd -P && echo .)" = "$(printf '%s\n.' '<folder>')" ] && <command> './<name>')
+  ```
+
+  `<folder>` is the folder that holds the path, with no symbolic link in it, and `<name>` is the path's
+  last part, each in single quotes. The folder and every folder above it, up to the finding, are the
+  user's (the walk up stops at the first one that is), so the user could swap one for a symbolic link to
+  another account's folder holding a file or folder of the same name before root runs the command. The
+  command then stops at the check and changes nothing. The check asks the kernel which folder the shell is
+  in: `/bin/pwd -P` is a program that calls `getcwd`, where a shell's own `pwd -P` may answer from the path
+  it saved at `cd` (bash's does). The `.` after each side keeps the newlines at the end of a folder's name,
+  which `$(...)` would drop. Past the check the command names the finding by its name alone, so no folder
+  above it is looked up again, and a swap made then moves only the folder the shell is in, which is the
+  user's. It runs in a subshell, and leaves root's shell where it was. It is the same in `sh`, bash, zsh
+  and dash. The folder may hold another program's files by now
   (a `~/.config` root made), so a person runs `look` first. Outside the home folder it suggests no
   command (`outside_home`): whether another program needs that folder as it is is a person's call.
 - The text form writes one finding per line, `look` and `repair` indented below it, or "every folder and

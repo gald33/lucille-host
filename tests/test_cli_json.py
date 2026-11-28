@@ -73,6 +73,8 @@ CASES = sorted(path.stem for path in (SOURCE / "fixtures").glob("*.json"))
 
 # The sample values the fixtures hold.
 SAMPLE_HOME = "/home/me"
+# A command `profile check` prints, whose paths hold no quote: the folder, then the name.
+INSIDE = re.compile(r"\(cd -P '([^']*)' && .* '\./([^'/]*)'\)")
 SAMPLE_VERSION = "0.1.0.dev0"
 SAMPLE_TIME = "2026-11-01T12:00:00Z"
 SAMPLE_SAS = "1234-5678"
@@ -781,6 +783,14 @@ def _sampled(value: Any, w: World, key: str | None = None) -> Any:
     for op in OPERATIONS.values():
         if value == op.executable(family):
             return op.executable("linux")
+    if key in ("look", "repair") and (command := INSIDE.fullmatch(value)):
+        # `profile check`'s commands name the folder that holds the path and the path's name
+        # apart. Put back the whole path, as the samples are whole paths: on macOS the state
+        # folder's sample is not the config folder's with `/state` added.
+        folder, name = command.groups()
+        sample_folder, sample_name = _sampled(f"{folder}/{name}", w).rsplit("/", 1)
+        value = value.replace(f"'{folder}'", f"'{sample_folder}'")
+        return value.replace(f"'./{name}'", f"'./{sample_name}'")
     for real, sample in _replacements(w):
         value = value.replace(real, sample)
     return value
