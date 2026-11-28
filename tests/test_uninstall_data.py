@@ -9,6 +9,8 @@ import contextlib
 import io
 import json
 import os
+import shutil
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -1056,3 +1058,96 @@ def test_a_folder_reached_through_a_link_is_compared_by_its_real_path(
         cli._check_mounts([folder])
     assert refused.value.code == "other_device"
     assert str(refused.value) == cli.UNINSTALL_MOUNTED.format(point=point, folder=folder)
+
+
+@pytest.mark.parametrize("what", ["folder", "dangling link"])
+def test_a_folder_absent_at_the_check_and_there_since_is_refused_before_any_folder(
+    host_env: HostEnv,
+    memory_keyring: MemoryKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    what: str,
+) -> None:
+    """Both folders are there once the locks are taken (the policy lock is in the config folder),
+    so a folder is absent at the check only where it is removed after that. Something at its place
+    since, a folder or a symbolic link naming nothing, is refused before any folder is deleted:
+    on the Linux layout, the state folder keeps all it held, and what is at the config folder's
+    place is left."""
+    monkeypatch.setattr("lucille_host.paths.os_family", lambda platform=None: "linux")
+    dirs = paths.dirs()
+    _fill("default", monkeypatch, tmp_path / "docs")
+    # After the profile is filled: `roots add` reads the table of mounts on Linux (`on_proc`).
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
+    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
+    held = {
+        found.relative_to(dirs.state): found.read_bytes()
+        for found in dirs.state.rglob("*")
+        if found.is_file() and found.name != runs.FILE
+    }
+    assert held
+    real_load = rooms.load
+
+    def load(path: Path) -> rooms.Record:
+        # Under the locks, right before the check: the config folder is removed.
+        shutil.rmtree(dirs.config)
+        return real_load(path)
+
+    monkeypatch.setattr("lucille_host.rooms.load", load)
+
+    def appear() -> None:
+        if what == "folder":
+            dirs.config.mkdir()
+            (dirs.config / "f").write_text("there since")
+        else:
+            dirs.config.symlink_to(tmp_path / "nothing-here")
+
+    _after_the_keyring(monkeypatch, appear)
+    capsys.readouterr()
+    assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
+    message = cli.UNINSTALL_CHANGED_LATE.format(folder=dirs.config)
+    assert _objects(capsys.readouterr().out) == [
+        {"v": 1, "type": "error", "code": "other_device", "message": message}
+    ]
+    assert memory_keyring.items == {}
+    for name, content in held.items():
+        assert (dirs.state / name).read_bytes() == content
+    if what == "folder":
+        assert (dirs.config / "f").read_text() == "there since"
+    else:
+        assert dirs.config.is_symlink()
+
+
+def test_the_search_flag_is_o_path_where_the_system_has_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("os.O_PATH", 0x10000000, raising=False)
+    monkeypatch.setattr("os.O_SEARCH", 0x20000000, raising=False)
+    assert cli._search_flag() == 0x10000000
+
+
+def test_the_search_flag_is_o_search_where_the_system_has_no_o_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """macOS: no O_PATH, and O_SEARCH."""
+    monkeypatch.delattr("os.O_PATH", raising=False)
+    monkeypatch.setattr("os.O_SEARCH", 0x20000000, raising=False)
+    assert cli._search_flag() == 0x20000000
+
+
+def test_the_search_flag_is_o_rdonly_where_the_system_has_neither(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Folders above are opened for reading then, and the chain of identities stops below one
+    that may not be read (`test_a_folder_above_that_may_not_be_read_is_no_failure`)."""
+    monkeypatch.delattr("os.O_PATH", raising=False)
+    monkeypatch.delattr("os.O_SEARCH", raising=False)
+    assert cli._search_flag() == os.O_RDONLY
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the flag macOS has")
+def test_on_macos_folders_above_are_opened_with_o_search() -> None:
+    assert cli._ABOVE_FLAGS == os.O_SEARCH | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the flag Linux has")
+def test_on_linux_folders_above_are_opened_with_o_path() -> None:
+    assert cli._ABOVE_FLAGS == os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
