@@ -305,7 +305,8 @@ made for the first build", says why for most of them:
   store's lock too. It adds one error code, `other_device`: before it deletes anything it reads both
   folders through, and refuses one that holds anything on another device, or is or holds a mount point
   (on Linux read from `/proc/self/mountinfo`, so a bind mount of the same filesystem is found; on macOS,
-  which has no such mount, every mount is a device of its own), as it refuses a folder that is a
+  which has no such mount, every mount is a device of its own, and a folder must be on the device of
+  the folder above it, so one mounted at the folder itself is found), as it refuses a folder that is a
   symbolic link (`state_invalid`); the deletion itself crosses no device, and the lock files of both
   folders go after everything else. It deletes the Keychain items under `lucille-host` and
   `lucille-host.credentials`, reading each back to check it is gone, before any folder, then the

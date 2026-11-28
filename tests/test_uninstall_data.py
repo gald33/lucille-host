@@ -636,6 +636,9 @@ def test_a_failure_after_the_keyring_is_cleared_says_what_may_be_gone(
     capsys.readouterr()
     assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
     message = cli.UNINSTALL_FAILED_LATE.format(reason="Operation not permitted", path=stuck / "f")
+    # A refusal of the permissions names `profile check`, as any verb's does (main), whole path
+    # and cause kept.
+    message += f"; {cli.PROFILE_DENIED}"
     assert _objects(capsys.readouterr().out) == [
         {"v": 1, "type": "error", "code": "os_error", "message": message}
     ]
@@ -666,3 +669,126 @@ def test_every_lock_file_of_both_folders_goes_after_everything_else(
     assert {host_env.dirs.policy_file.name, "zzz"} <= set(unlinked)
     assert locks and others and max(others) < min(locks)
     assert not host_env.dirs.config.exists() and not host_env.dirs.state.exists()
+
+
+def _device_of(monkeypatch: pytest.MonkeyPatch, folder: Path, when: Callable[[], bool]) -> None:
+    """Make ``folder`` itself read as on another device than the folder above it, while
+    ``when()`` holds: a disk mounted at the profile's folder, as on macOS, where no table of mounts
+    is read. Only a read of ``folder`` without following a link (``lstat``) is changed."""
+    real = os.lstat
+
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        found = real(path, *args, **kwargs)
+        if os.fspath(path) == os.fspath(folder) and when():
+            values = list(found)
+            values[2] = found.st_dev + 1  # st_dev
+            return os.stat_result(values)
+        return found
+
+    monkeypatch.setattr("lucille_host.cli.os.lstat", lstat)
+
+
+@pytest.mark.parametrize("where", ["state", "config"])
+def test_a_disk_mounted_at_a_folder_itself_is_refused_before_anything_is_deleted(
+    host_env: HostEnv,
+    memory_keyring: MemoryKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    where: str,
+) -> None:
+    """Every entry is on the folder's own device then, so only the folder above tells: with no
+    table of mounts read (macOS), the folder's device is checked against its parent's."""
+    _fill("default", monkeypatch, tmp_path / "docs")
+    folder = getattr(host_env.dirs, where)
+    (folder / "sentinel").write_text("on the disk")
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
+    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
+    _device_of(monkeypatch, folder, lambda: True)
+    before = dict(memory_keyring.items)
+    capsys.readouterr()
+    assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
+    message = cli.UNINSTALL_FOLDER_MOUNTED.format(folder=folder)
+    assert _objects(capsys.readouterr().out) == [
+        {"v": 1, "type": "error", "code": "other_device", "message": message}
+    ]
+    assert memory_keyring.items == before
+    assert (folder / "sentinel").read_text() == "on the disk"
+    assert host_env.dirs.policy_file.exists()
+
+
+def test_a_disk_mounted_at_a_folder_after_the_check_is_refused_at_the_deletion(
+    host_env: HostEnv,
+    memory_keyring: MemoryKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    _fill("default", monkeypatch, tmp_path / "docs")
+    folder = host_env.dirs.config
+    (folder / "sentinel").write_text("on the disk")
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
+    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
+    deleted: list[str] = []
+    real_delete = store.delete_items
+
+    def delete_items(username: str) -> None:
+        real_delete(username)
+        deleted.append(username)
+
+    monkeypatch.setattr(store, "delete_items", delete_items)
+    _device_of(monkeypatch, folder, lambda: bool(deleted))
+    capsys.readouterr()
+    assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
+    message = cli.UNINSTALL_FOLDER_MOUNTED_LATE.format(folder=folder)
+    assert _objects(capsys.readouterr().out) == [
+        {"v": 1, "type": "error", "code": "other_device", "message": message}
+    ]
+    assert (folder / "sentinel").read_text() == "on the disk"
+
+
+def _table_of(tmp_path: Path, points: list[str], device: int) -> None:
+    """A table of mounts listing exactly ``points``, as written, all of ``device``."""
+    lines = [f"22 1 {os.major(device)}:{os.minor(device)} / / rw - ext4 /dev/sda1 rw"]
+    for number, point in enumerate(points, start=40):
+        lines.append(
+            f"{number} 22 {os.major(device)}:{os.minor(device)} /x {point} rw shared:1 - ext4 "
+            "/dev/sda1 rw"
+        )
+    (tmp_path / "mountinfo").write_text("\n".join(lines) + "\n")
+
+
+def test_a_mount_at_a_sibling_whose_name_starts_with_the_folders_is_not_inside_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``/a/bc`` is not under ``/a/b``: a mount at a sibling profile's folder, whose name the
+    folder's begins, is not this profile's, and is no reason to refuse."""
+    folder = tmp_path / "real" / "prof"
+    folder.mkdir(parents=True)
+    real = os.path.realpath(folder)
+    _table_of(tmp_path, [real + "2", real + "-x", real[:-1]], os.stat(folder).st_dev)
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "mountinfo"))
+    cli._check_mounts([folder])
+    _table_of(tmp_path, [real + "/bm"], os.stat(folder).st_dev)
+    with pytest.raises(cli._Refused) as refused:
+        cli._check_mounts([folder])
+    assert refused.value.code == "other_device"
+
+
+def test_a_folder_reached_through_a_link_is_compared_by_its_real_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The table names mount points by their real path; a HOME that is a symbolic link names the
+    profile's folder by another. The folder is resolved before it is compared, so the mount is
+    found."""
+    (tmp_path / "real" / "prof" / "bm").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    folder = tmp_path / "link" / "prof"
+    point = os.path.realpath(tmp_path / "real" / "prof" / "bm")
+    assert not point.startswith(str(folder))
+    _table_of(tmp_path, [point], os.stat(folder).st_dev)
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "mountinfo"))
+    with pytest.raises(cli._Refused) as refused:
+        cli._check_mounts([folder])
+    assert refused.value.code == "other_device"
+    assert str(refused.value) == cli.UNINSTALL_MOUNTED.format(point=point, folder=folder)

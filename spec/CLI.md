@@ -736,10 +736,12 @@ Notes:
   than its own, or that is or holds a mount point, with `other_device`. On Linux the mount points are
   read from `/proc/self/mountinfo`, so that a bind mount, which shows another folder of the same
   filesystem on the same device, is found too; a table that cannot be read is refused the same way. On
-  macOS there is no bind or null mount, and every mount is a device of its own, which the device check
-  finds. The deletion crosses no device either, and the table is read again after the keyring items
-  are deleted and before any folder is, so that nothing outside the profile's folders is deleted
-  through a mount. Every lock file of both folders goes after everything else, so that a command of the
+  macOS there is no bind or null mount, and every mount is a device of its own: one inside a folder is
+  found by the device of each entry, and one at a folder itself by the folder's device, which must be
+  that of the folder above it (`<folder>/..`), on every system. The deletion crosses no device either,
+  and the folders' devices and the table are read again after the keyring items are deleted and before
+  any folder is. A bind mount of the same filesystem made while the folders are being deleted, after
+  that second read, is not found (on Linux, making one takes root). Every lock file of both folders goes after everything else, so that a command of the
   profile started meanwhile is refused until nothing else is left. A failure after the keyring items
   are deleted says that they, and part of the folders, may be gone. A keyring the host does not
   keep items in is refused with `insecure_keyring`, whose message does not point to `--store-file`.
@@ -894,7 +896,7 @@ limit, as it runs every verb, and stops it when the limit passes.
 | `busy` | Another `pair` of this profile is running; for `uninstall-data`, a `run` or a `pair` of it. |
 | `lock_failed` | The lock that keeps one `pair` per profile could not be taken on this filesystem; for `uninstall-data`, that lock or `run`'s. |
 | `held` | This computer already holds a pair: disconnect first. For `uninstall-data`, also work rooms over a pair already gone, which `forget` leaves. |
-| `other_device` | `uninstall-data`: something in the profile's folders is on another device than the folder holding it, or a mount point is at or below one of them (a disk, or a folder mounted there, a bind mount of the same filesystem included); or, on Linux, the table of mounts cannot be read. The verb deletes nothing through a mount: found before anything is deleted, nothing was removed; mounted after that, the deletion stops there, and nothing through it is touched, but the keyring items may be gone, and the message says so. Unmount it, then run the verb again. |
+| `other_device` | `uninstall-data`: something in the profile's folders is on another device than the folder holding it, a folder is on another device than the folder above it, or a mount point is at or below one of them (a disk, or a folder mounted there, a bind mount of the same filesystem included); or, on Linux, the table of mounts cannot be read. Found before the keyring items are deleted, nothing was removed. Found by the second read, after the keyring items are deleted and before any folder is, no folder was touched, but the keyring items are gone, and the message says so. While the folders are being deleted, the deletion still crosses no device, so a mount on another device made then stops it there, with nothing on it touched; a bind mount of the same filesystem made then, after the second read, is not found, and what it shows may be deleted (on Linux, making one takes root). Unmount it, then run the verb again. |
 | `bad_code` | That is not a pairing code. |
 | `wrong_hub` | The code is for another hub, not Lucille's (or for a loopback hub `--hub` did not name). |
 | `code_has_token` | The code carries a hub token, and the host takes only codes that do not. |

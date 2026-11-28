@@ -1927,6 +1927,16 @@ UNINSTALL_MOUNTED_LATE: Final = (
     "nothing was removed through it, and the profile's keyring items are gone. Unmount it, then "
     "run `uninstall-data` again"
 )
+UNINSTALL_FOLDER_MOUNTED: Final = (
+    "{folder} is on another device than the folder above it (a disk or a folder mounted there), "
+    "so what it shows may not be the profile's: unmount it, then run `uninstall-data` again. "
+    "Nothing was removed"
+)
+UNINSTALL_FOLDER_MOUNTED_LATE: Final = (
+    "{folder} is on another device than the folder above it (a disk or a folder mounted there "
+    "since the check): nothing was removed through it, and the profile's keyring items and part "
+    "of its folders may be gone. Unmount it, then run `uninstall-data` again"
+)
 UNINSTALL_NO_TABLE: Final = (
     f"the table of mounts ({mounts.MOUNTINFO}) cannot be read, so lucille-host cannot check that "
     "nothing is mounted within the profile's folders. Nothing was removed"
@@ -1960,14 +1970,25 @@ class _OtherDevice(Exception):
         self.path = path
 
 
-class _DeleteFailed(OSError):
-    """An entry of a profile's folder that could not be read or deleted, named by its whole path."""
+def _named(exc: OSError, path: Path) -> OSError:
+    """``exc`` named by the whole path of the entry it is about, as an ``OSError`` of the same
+    errno, and so of the same class (``PermissionError`` for ``EACCES``), raised from ``exc``. One
+    named by a whole path already is ``exc`` itself."""
+    if isinstance(exc.filename, str) and os.path.isabs(exc.filename):
+        return exc
+    named = OSError(exc.errno, exc.strerror, str(path))
+    named.__cause__ = exc
+    return named
 
 
 def _folder_device(folder: Path, *, late: bool = False) -> int | None:
     """The device of ``folder``, read without following a link; None when there is nothing there.
     Anything but a folder is refused, a symbolic link included: what the profile's path names is
-    not the host's own then, and nothing of it is deleted."""
+    not the host's own then, and nothing of it is deleted. So is a folder on another device than
+    the folder above it (``folder/..``, which the system takes across a mount point to the folder it
+    is mounted on): a disk or a folder mounted at the profile's folder itself, which the check of
+    each entry against its folder's device cannot see, and which no table of mounts is read for on
+    macOS."""
     try:
         found = os.lstat(folder)
     except FileNotFoundError:
@@ -1975,6 +1996,9 @@ def _folder_device(folder: Path, *, late: bool = False) -> int | None:
     if not stat.S_ISDIR(found.st_mode):
         said = UNINSTALL_NOT_A_FOLDER_LATE if late else UNINSTALL_NOT_A_FOLDER
         raise _Refused("state_invalid", said.format(folder=folder))
+    if os.stat(os.path.join(folder, os.pardir)).st_dev != found.st_dev:
+        said = UNINSTALL_FOLDER_MOUNTED_LATE if late else UNINSTALL_FOLDER_MOUNTED
+        raise _Refused("other_device", said.format(folder=folder))
     return found.st_dev
 
 
@@ -2002,13 +2026,13 @@ def _walk_folder(
     the walk); with ``delete``, each removed, a folder once it is empty, but for the folders in
     ``keep`` and the lock files (``*.lock``) at their top: on macOS the state folder is inside the
     config folder. As ``rm --one-file-system``, but stricter: nothing of another device is read
-    into, let alone deleted. An entry that cannot be read or deleted is a :class:`_DeleteFailed`
-    that names its whole path."""
+    into, let alone deleted. An entry that cannot be read or deleted is an ``OSError`` that names
+    its whole path (:func:`_named`)."""
     try:
         with os.scandir(descriptor) as entries:
             names = sorted(entry.name for entry in entries)
     except OSError as exc:
-        raise _DeleteFailed(exc.errno, exc.strerror, str(where)) from None
+        raise _named(exc, where)  # noqa: B904 - _named keeps the cause
     for name in names:
         path = where / name
         if where in keep and name.endswith(".lock"):
@@ -2027,10 +2051,8 @@ def _walk_folder(
                     os.rmdir(name, dir_fd=descriptor)
             elif delete:
                 os.unlink(name, dir_fd=descriptor)
-        except _DeleteFailed:
-            raise
         except OSError as exc:
-            raise _DeleteFailed(exc.errno, exc.strerror, str(path)) from None
+            raise _named(exc, path)  # noqa: B904 - _named keeps the cause
 
 
 def _check_folder(folder: Path) -> None:
@@ -2107,7 +2129,8 @@ def _remove_folders(folders: Sequence[Path]) -> None:
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         path = exc.filename if exc.filename is not None else "the profile's folders"
-        raise _Refused("os_error", UNINSTALL_FAILED_LATE.format(reason=reason, path=path)) from None
+        # Raised from it, so that a refusal of the permissions still names `profile check` (main).
+        raise _Refused("os_error", UNINSTALL_FAILED_LATE.format(reason=reason, path=path)) from exc
 
 
 def _uninstall_data(args: argparse.Namespace, dirs: paths.Dirs, out: _Out) -> None:
