@@ -455,7 +455,16 @@ nothing on its own:
 - Inside the home folder, each finding carries two command lines for a person to run as root: `ls -lR`
   (`ls -l` for a file) first, as "Look first" asks, then `chown -R <uid>` (`chown -h <uid>` for a file, so
   that a file swapped for a symbolic link before root runs it changes the link and not what it points
-  to). The path is always in single quotes. The user is named by **uid**, not by name: that needs no user database (the
+  to). Each goes
+  into the folder that holds the finding, checks with `/bin/pwd -P` that it is that folder by its path with
+  no symbolic link, and only then names the finding by its name (spec/CLI.md section 17). The check uses
+  the program, which asks the kernel (`getcwd`), and not the shell's own `pwd`, which bash answers from
+  the path it saved at `cd`; a `.` after each side keeps a folder name's trailing newlines, which `$(...)`
+  drops. Every folder above a
+  finding, up to the one that holds it, is the user's, so a command naming the whole path could be sent,
+  by a folder the user swapped for a link before root ran it, to another account's file of the same name.
+  The check could not be made by the host when it prints the command: the swap comes after. The paths are
+  always in single quotes. The user is named by **uid**, not by name: that needs no user database (the
   runtime's import allowlist has no `pwd`), and is exact. The group is left as it is, which 4.3 says does
   no harm.
 - **Outside the home folder** (a custom `XDG_*_HOME` there, or a link that points there) it reports what it

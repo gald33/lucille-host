@@ -35,6 +35,21 @@ one that gives it back to the user (``chown -R``, or ``chown -h`` for a file), n
 by uid, which needs no lookup. The group is left as it is. ``-h`` changes a symbolic link itself:
 a file the user swaps for a link between the check and the repair does not give root's ``chown``
 the file the link points to.
+
+Root runs them later, by hand, and every folder above a finding, up to the one that holds it, is
+the user's: the walk up stops at the first one that is. So the user could, in the meantime, swap
+one of those folders for a symbolic link to another account's folder that holds a file or folder
+of the same name, and a command naming the whole path would give root's ``chown`` that one. Each
+command therefore goes into the folder that holds the finding (``cd -P``), checks that it is in
+that folder, and stops if not, and only then names the finding, by its name alone. Once the shell
+is in a folder no path above the name is looked up again, so no link above the name can be
+followed. It runs in a subshell, so that root's shell is left where it was.
+
+The check asks the kernel which folder the shell is in: ``/bin/pwd -P``, a program, which calls
+``getcwd`` (GNU's and BSD's alike), and not the shell's own ``pwd``, which bash answers from the
+path it saved at ``cd``, never asking. Its answer is compared whole: a ``.`` is written after it,
+and after the folder it is compared with (``printf``), so that the newlines at the end of a
+folder's name, which ``$(...)`` would drop, are kept on both sides.
 """
 
 from __future__ import annotations
@@ -111,11 +126,20 @@ def _quoted(word: str) -> str:
 
 
 def _commands(path: Path, kind: str, me: int) -> tuple[str, str]:
-    """The command that shows what is at ``path``, and the one that gives it to the uid ``me``."""
-    quoted = _quoted(str(path))
+    """The command that shows what is at ``path``, and the one that gives it to the uid ``me``.
+    ``path`` is resolved (:func:`check`), so the folder that holds it is named with no symbolic
+    link in it, as ``/bin/pwd -P`` names it; the name, after ``./``, cannot be read as an option."""
+    folder = _quoted(str(path.parent))
+    name = _quoted(f"./{path.name}")
+    here = '"$(/bin/pwd -P && echo .)"'
+    there = f"\"$(printf '%s\\n.' {folder})\""
+
+    def inside(command: str) -> str:
+        return f"(cd -P {folder} && [ {here} = {there} ] && {command} {name})"
+
     if kind == "folder":
-        return f"ls -lR {quoted}", f"chown -R {me} {quoted}"
-    return f"ls -l {quoted}", f"chown -h {me} {quoted}"
+        return inside("ls -lR"), inside(f"chown -R {me}")
+    return inside("ls -l"), inside(f"chown -h {me}")
 
 
 def _finding(path: Path, kind: str, uid: int, home: Path, me: int) -> Found:

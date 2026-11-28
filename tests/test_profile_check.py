@@ -15,10 +15,15 @@ relative ``HOME``, symbolic links, macOS, and a folder outside the home folder.
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
-from collections.abc import Iterator
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -66,6 +71,17 @@ def _plant(planted: Planted, *where: Path) -> None:
 def _plant_down(planted: Planted, top: Path, folder: Path) -> None:
     """``top`` and every folder from it down to ``folder``, as root makes them."""
     _plant(planted, folder, *[above for above in folder.parents if above.is_relative_to(top)])
+
+
+def _in(path: Path | str, command: str) -> str:
+    """``command`` on ``path`` as the check prints it: in a subshell, in the folder that holds it
+    once that folder is checked to be the one named, with no symbolic link, on its name alone."""
+    path = Path(path)
+    folder = "'" + str(path.parent).replace("'", "'\"'\"'") + "'"
+    name = "'./" + path.name.replace("'", "'\"'\"'") + "'"
+    here = '"$(/bin/pwd -P && echo .)"'
+    there = f"\"$(printf '%s\\n.' {folder})\""
+    return f"(cd -P {folder} && [ {here} = {there} ] && {command} {name})"
 
 
 def _linux(home: Path, **extra: str) -> dict[str, str]:
@@ -121,8 +137,8 @@ def test_a_root_owned_file_in_the_users_profile(home: Path, planted: Planted) ->
             policy_file,
             "file",
             0,
-            f"ls -l '{policy_file}'",
-            f"chown -h {TEST_UID} '{policy_file}'",
+            _in(policy_file, "ls -l"),
+            _in(policy_file, f"chown -h {TEST_UID}"),
         )
     ]
 
@@ -139,12 +155,9 @@ def test_a_files_repair_changes_a_link_swapped_in_and_not_what_it_points_to(
     _plant(planted, found.policy_file)
     (repaired,) = _check(environ)
     assert repaired.repair is not None
-    assert shlex.split(repaired.repair) == [
-        "chown",
-        "-h",
-        str(TEST_UID),
-        os.path.realpath(found.policy_file),
-    ]
+    # The command root runs once the folder is checked: the end of the line, as a shell reads it.
+    words = list(shlex.shlex(repaired.repair, posix=True, punctuation_chars=True))
+    assert words[-5:] == ["chown", "-h", str(TEST_UID), "./policy.toml", ")"]
 
 
 def test_a_root_owned_profile_folder(home: Path, planted: Planted) -> None:
@@ -156,7 +169,12 @@ def test_a_root_owned_profile_folder(home: Path, planted: Planted) -> None:
     # The folder, and nothing inside it: `chown -R` of it repairs that too.
     assert _check(environ) == [
         owners.Found(
-            "not_yours", state, "folder", 0, f"ls -lR '{state}'", f"chown -R {TEST_UID} '{state}'"
+            "not_yours",
+            state,
+            "folder",
+            0,
+            _in(state, "ls -lR"),
+            _in(state, f"chown -R {TEST_UID}"),
         )
     ]
 
@@ -180,7 +198,7 @@ def test_the_highest_root_owned_ancestor_is_the_one_to_repair(
         found.state.stat()
     result = _check(environ)
     assert _states(result) == [("not_yours", real)]
-    assert result[0].repair == f"chown -R {TEST_UID} '{real}'"
+    assert result[0].repair == _in(real, f"chown -R {TEST_UID}")
 
 
 def test_the_config_and_state_sides_are_repaired_apart(home: Path, planted: Planted) -> None:
@@ -240,7 +258,7 @@ def test_a_custom_xdg_folder_inside_home(home: Path, planted: Planted) -> None:
     real = Path(os.path.realpath(home / "data"))
     result = _check(environ)
     assert _states(result) == [("not_yours", real)]
-    assert result[0].repair == f"chown -R {TEST_UID} '{real}'"
+    assert result[0].repair == _in(real, f"chown -R {TEST_UID}")
 
 
 def test_a_profile_outside_home_under_a_root_owned_folder_that_holds_home(
@@ -321,7 +339,7 @@ def test_a_symlinked_folder_inside_home_is_repaired_where_it_points(
     real = Path(os.path.realpath(dotfiles))
     result = _check(environ)
     assert _states(result) == [("not_yours", real)]
-    assert result[0].repair == f"chown -R {TEST_UID} '{real}'"
+    assert result[0].repair == _in(real, f"chown -R {TEST_UID}")
 
 
 def test_a_symlinked_folder_pointing_outside_home(
@@ -396,7 +414,7 @@ def test_a_policy_file_linked_to_a_root_owned_file(home: Path, planted: Planted)
     real = Path(os.path.realpath(target))
     assert _check(environ) == [
         owners.Found(
-            "not_yours", real, "file", 0, f"ls -l '{real}'", f"chown -h {TEST_UID} '{real}'"
+            "not_yours", real, "file", 0, _in(real, "ls -l"), _in(real, f"chown -h {TEST_UID}")
         )
     ]
 
@@ -428,13 +446,202 @@ def test_the_macos_layout(home: Path, planted: Planted) -> None:
     assert _states(_check(environ, family="macos")) == [("not_yours", real)]
 
 
+# The shells a person pastes a printed command into as root: `/bin/sh`, and bash, root's usual
+# interactive shell on Linux, whose own `pwd -P` answers from the path it saved, not the kernel.
+SHELLS = [
+    pytest.param("/bin/sh", id="sh"),
+    pytest.param(
+        shutil.which("bash") or "bash",
+        id="bash",
+        marks=pytest.mark.skipif(shutil.which("bash") is None, reason="no bash here"),
+    ),
+]
+
+# A `chown` that changes nothing. It writes down, as one line of JSON, the folder it runs in as the
+# kernel gives it, the words it was given, and the device and inode of what its last word names,
+# not following a link. Given a swap in ``SWAP``, it makes it first, as the user could after the
+# printed command's check and before its `chown`.
+STAND_IN = """\
+import json, os, sys
+swap = os.environ.get("SWAP")
+if swap:
+    folder, elsewhere = json.loads(swap)
+    os.rename(folder, folder + ".moved")
+    os.symlink(elsewhere, folder)
+info = os.lstat(sys.argv[-1])
+with open(os.environ["CHOWN_LOG"], "a") as log:
+    record = {"cwd": os.getcwd(), "words": sys.argv[1:], "id": [info.st_dev, info.st_ino]}
+    log.write(json.dumps(record) + "\\n")
+"""
+
+
+class Ran(NamedTuple):
+    returned: int
+    out: str
+    chown: list[dict[str, Any]]
+
+
+Shell = Callable[..., Ran]
+
+
+@pytest.fixture(params=SHELLS)
+def root_shell(request: pytest.FixtureRequest, tmp_path: Path) -> Shell:
+    """Runs a printed command in a shell, as root would paste it, with the stand-in ``chown``."""
+    shell = request.param
+    bin_folder = tmp_path / "bin"
+    bin_folder.mkdir()
+    log = tmp_path / "chown.log"
+    stand_in = bin_folder / "chown"
+    stand_in.write_text(f"#!{sys.executable}\n{STAND_IN}")
+    stand_in.chmod(0o755)
+
+    def run(command: str, swap: tuple[Path, Path] | None = None) -> Ran:
+        environ = {
+            **os.environ,
+            "PATH": f"{bin_folder}{os.pathsep}{os.environ['PATH']}",
+            "CHOWN_LOG": str(log),
+        }
+        if swap is not None:
+            environ["SWAP"] = json.dumps([str(each) for each in swap])
+        done = subprocess.run(
+            [shell, "-c", command], env=environ, capture_output=True, text=True, check=False
+        )
+        lines = log.read_text().splitlines() if log.exists() else []
+        log.unlink(missing_ok=True)
+        return Ran(done.returncode, done.stdout, [json.loads(line) for line in lines])
+
+    return run
+
+
+def _identity(path: Path) -> list[int]:
+    info = os.lstat(path)
+    return [info.st_dev, info.st_ino]
+
+
+def _another_account(elsewhere: Path, *inside: str) -> Path:
+    """``elsewhere``, made as another account's folder that holds ``inside``: the names the check
+    reported, as another account's profile holds them."""
+    for name in inside:
+        (elsewhere / name).parent.mkdir(parents=True, exist_ok=True)
+        (elsewhere / name).write_text("another account's")
+    return elsewhere
+
+
+def _swap_for_a_link(folder: Path, elsewhere: Path) -> None:
+    """What the user can do before root runs a command: move ``folder``, which is theirs, aside,
+    and put in its place a symbolic link to ``elsewhere``."""
+    folder.rename(folder.with_name(folder.name + ".moved"))
+    folder.symlink_to(elsewhere)
+
+
+def test_the_printed_repair_names_the_file_it_found(
+    home: Path, planted: Planted, root_shell: Shell
+) -> None:
+    environ = _linux(home)
+    found = _made(environ)
+    found.policy_file.write_text("")
+    _plant(planted, found.policy_file)
+    (finding,) = _check(environ)
+    assert finding.repair is not None
+    ran = root_shell(finding.repair)
+    assert ran.returned == 0
+    assert ran.chown == [
+        {
+            "cwd": os.path.realpath(found.config),
+            "words": ["-h", str(TEST_UID), "./policy.toml"],
+            "id": _identity(found.policy_file),
+        }
+    ]
+
+
+def _swap_case(found: paths.Dirs, planted: Planted, kind: str) -> tuple[Path, list[str], Path]:
+    """A finding of ``kind``, the folder above it the user can swap, the names a swap must show
+    again, and the finding itself."""
+    if kind == "file":
+        found.policy_file.write_text("")
+        _plant(planted, found.policy_file)
+        return found.config, ["policy.toml"], found.policy_file
+    (found.state / "pairs").mkdir()
+    _plant(planted, found.state, found.state / "pairs")
+    return found.state.parent, ["default/pairs/record"], found.state
+
+
+@pytest.mark.parametrize("kind", ["file", "folder"])
+def test_a_folder_above_a_finding_swapped_for_a_link_stops_the_printed_commands(
+    home: Path, tmp_path: Path, planted: Planted, root_shell: Shell, kind: str
+) -> None:
+    # The folder that holds a finding is the user's (the walk up stops at the first one that is),
+    # so the user can swap it, or one above it, for a link to another account's folder holding a
+    # file or folder of the same name. A command that named the whole path would then give root's
+    # `chown` that account's file. The printed commands stop instead, and change nothing.
+    environ = _linux(home)
+    found = _made(environ)
+    swapped, inside, _ = _swap_case(found, planted, kind)
+    (finding,) = _check(environ)
+    assert finding.look is not None and finding.repair is not None
+    _swap_for_a_link(swapped, _another_account(tmp_path / "another-account", *inside))
+    assert Path(finding.path).exists()  # the same path now names another account's
+    for command in (finding.look, finding.repair):
+        ran = root_shell(command)
+        assert ran.returned != 0
+        assert ran.out == ""
+        assert ran.chown == []
+
+
+@pytest.mark.parametrize("kind", ["file", "folder"])
+def test_a_swap_after_the_check_does_not_move_the_repair(
+    home: Path, tmp_path: Path, planted: Planted, root_shell: Shell, kind: str
+) -> None:
+    # The swap is made after the shell has gone into the folder and checked it, just before
+    # `chown` names its word: the shell's folder moves with the swap, and is still the user's, so
+    # the word names what the check found.
+    environ = _linux(home)
+    found = _made(environ)
+    swapped, inside, finding_path = _swap_case(found, planted, kind)
+    original = _identity(finding_path)
+    (finding,) = _check(environ)
+    assert finding.repair is not None
+    elsewhere = _another_account(tmp_path / "another-account", *inside)
+    ran = root_shell(finding.repair, swap=(swapped, elsewhere))
+    assert ran.returned == 0
+    (chown,) = ran.chown
+    assert chown["id"] == original
+
+
+def test_a_holding_folder_whose_name_ends_in_a_newline_is_repaired(
+    home: Path, planted: Planted, root_shell: Shell
+) -> None:
+    # `$(...)` drops the newlines at the end of what it captures: the check keeps them.
+    holder = home / "state\n"
+    environ = _linux(home, XDG_STATE_HOME=str(holder))
+    found = _made(environ)
+    _plant_down(planted, holder / "lucille-host", found.state)
+    (finding,) = _check(environ)
+    assert finding.path == Path(os.path.realpath(holder / "lucille-host"))
+    assert finding.look is not None and finding.repair is not None
+    ran = root_shell(finding.repair)
+    assert ran.returned == 0
+    assert ran.chown == [
+        {
+            "cwd": os.path.realpath(holder),
+            "words": ["-R", str(TEST_UID), "./lucille-host"],
+            "id": _identity(holder / "lucille-host"),
+        }
+    ]
+    looked = root_shell(finding.look)
+    assert looked.returned == 0 and "default" in looked.out
+
+
 def test_a_path_with_a_quote_is_quoted_for_a_shell(home: Path, planted: Planted) -> None:
     environ = _linux(home, XDG_STATE_HOME=str(home / "it's here"))
     found = _made(environ)
     _plant_down(planted, home / "it's here", found.state)
-    real = os.path.realpath(home / "it's here")
+    folder = os.path.realpath(home)
     result = _check(environ)
-    assert result[0].repair == f"chown -R {TEST_UID} '" + real.replace("'", "'\"'\"'") + "'"
+    assert result[0].repair == (
+        f"(cd -P '{folder}' && [ \"$(/bin/pwd -P && echo .)\" = "
+        f"\"$(printf '%s\\n.' '{folder}')\" ] && chown -R {TEST_UID} './it'\"'\"'s here')"
+    )
     assert found.state.is_dir()
 
 
@@ -466,8 +673,8 @@ def test_the_verb_in_text(
     assert said.err == ""
     assert said.out.startswith(
         f"{real}: a folder owned by uid 0, not by you\n"
-        f"  look first, as root: ls -lR '{real}'\n"
-        f"  then repair, as root: chown -R {TEST_UID} '{real}'\n"
+        f"  look first, as root: {_in(real, 'ls -lR')}\n"
+        f"  then repair, as root: {_in(real, f'chown -R {TEST_UID}')}\n"
     )
 
 
