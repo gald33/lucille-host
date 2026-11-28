@@ -711,11 +711,17 @@ def test_a_disk_mounted_at_a_folder_itself_is_refused_before_anything_is_deleted
     _fill("default", monkeypatch, tmp_path / "docs")
     folder = getattr(host_env.dirs, where)
     (folder / "sentinel").write_text("on the disk")
+    # The disk shows files of its own, and no lock file of the profile's at its top.
+    locks = list(folder.glob("*.lock"))
+    assert locks
+    for lock in locks:
+        lock.unlink()
     monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
     monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
     _parent_elsewhere(monkeypatch, folder)
     before = dict(memory_keyring.items)
     records = _records(tmp_path)
+    on_the_disk = {found.relative_to(folder) for found in folder.rglob("*")}
     capsys.readouterr()
     assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
     message = cli.UNINSTALL_FOLDER_MOUNTED.format(folder=folder)
@@ -723,8 +729,10 @@ def test_a_disk_mounted_at_a_folder_itself_is_refused_before_anything_is_deleted
         {"v": 1, "type": "error", "code": "other_device", "message": message}
     ]
     assert memory_keyring.items == before
-    # The check writes nothing on the disk it checks before it decides, the run record included.
+    # The check writes nothing on the disk it checks before it decides, the run record included,
+    # and no lock file: it is refused before the locks are taken.
     assert records and _records(tmp_path) == records
+    assert {found.relative_to(folder) for found in folder.rglob("*")} == on_the_disk
     assert (folder / "sentinel").read_text() == "on the disk"
     assert host_env.dirs.policy_file.exists()
 
@@ -840,11 +848,12 @@ def test_the_other_folder_is_untouched_when_one_is_refused_late_on_the_linux_lay
     so the state folder, found first and unchanged, keeps all it holds: a deletion that opened and
     emptied each folder in turn would have emptied it before the config folder was refused."""
     monkeypatch.setattr("lucille_host.paths.os_family", lambda platform=None: "linux")
-    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
-    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
     dirs = paths.dirs()
     assert not dirs.state.is_relative_to(dirs.config)
     _fill("default", monkeypatch, tmp_path / "docs")
+    # After the profile is filled: `roots add` reads the table of mounts on Linux (`on_proc`).
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
+    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
     held = {
         found.relative_to(dirs.state): found.read_bytes()
         for found in dirs.state.rglob("*")
@@ -881,8 +890,6 @@ def test_a_folder_above_that_may_not_be_read_is_no_failure(
     profile's folders outside the home folder (XDG_CONFIG_HOME and XDG_STATE_HOME, on the Linux
     layout), whose identities are kept up to the root. With no flag to open for search only, the
     identities stop below that folder, and the deletion goes on all the same."""
-    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
-    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
     if where.startswith("outside"):
         monkeypatch.setattr("lucille_host.paths.os_family", lambda platform=None: "linux")
         top = tmp_path / "srv" / "u"
@@ -893,6 +900,9 @@ def test_a_folder_above_that_may_not_be_read_is_no_failure(
     dirs = paths.dirs()
     folders = {dirs.state, dirs.config}
     _fill("default", monkeypatch, tmp_path / "docs")
+    # After the profile is filled: `roots add` reads the table of mounts on Linux (`on_proc`).
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
+    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
     unread = (
         {tmp_path / "srv"}
         if where.startswith("outside")
