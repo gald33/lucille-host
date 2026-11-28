@@ -14,6 +14,11 @@ Each run is made on a thread of its own and must end within its timeout, so that
 never ends fails the test instead of hanging the run: a run that is still waiting at its timeout,
 or when the test ends, is stopped as Ctrl-C would stop it, the next time it listens. A fake
 Lucille that collects in the background stands in for Lucille's backend collecting the answer.
+
+A ``pair begin`` that does not end in time says which phase it was in, from the request file the
+host keeps and what Lucille did (:meth:`HostCli.phase`): stretching the code and posting the
+hello, the hello posted, waiting for the delivery, delivered, or answered and Lucille collecting
+for the SAS.
 """
 
 from __future__ import annotations
@@ -64,6 +69,8 @@ class Running:
         self._cli = cli
         self._argv = argv
         self._result: dict[str, Any] = {}
+        # What a run that did not end in time says of how far it got, when a test knows.
+        self.detail: Callable[[], str] | None = None
         self._thread = threading.Thread(target=self._main, daemon=True)
         self._thread.start()
 
@@ -78,7 +85,8 @@ class Running:
         if self._thread.is_alive():
             self._cli.stopping.set()
             self._thread.join(10)
-            raise AssertionError(f"lucille-host {self._argv} did not end in {timeout} s")
+            said = "" if self.detail is None else f"\n{self.detail()}"
+            raise AssertionError(f"lucille-host {self._argv} did not end in {timeout} s{said}")
         if "exc" in self._result:
             raise self._result["exc"]
         out, err = self._cli.capsys.readouterr()
@@ -180,8 +188,40 @@ class HostCli:
 
     def waiting(self, running: Running, profile: str | None = None) -> connecting.Request | None:
         """The request ``running`` keeps, once it keeps one; none if it ended before it did."""
-        until(lambda: self._connect_file(profile).exists() or not running.alive)
+        until(
+            lambda: self._connect_file(profile).exists() or not running.alive,
+            what="pair begin keeping a Connect request (its code stretched and its hello posted)",
+        )
         return self.request(profile)
+
+    def phase(self, lucille: FakeLucille, profile: str | None = None) -> str:
+        """How far a ``pair begin`` that kept a request has got, by the request file it keeps and
+        what Lucille did: for a failure's message. It names no code."""
+        request = self.request(profile)
+        if request is None:
+            host = "no request kept any more: answered, so showing the SAS, or ended"
+        elif request.used:
+            host = f"delivered and answered (request for epoch {request.epoch})"
+        elif request.delivery_seen:
+            host = f"delivered, the code not answered yet (request for epoch {request.epoch})"
+        elif request.last_read == "none":
+            host = f"hello posted, the drop room not read yet (request for epoch {request.epoch})"
+        else:
+            host = (
+                f"waiting for the delivery in the drop room of epoch {request.epoch}; "
+                f"last read {request.last_read}"
+            )
+        if lucille.delivered is None:
+            sent = "delivered nothing"
+        else:
+            at, offset = lucille.delivered
+            sent = f"delivered in the drop room of epoch {at}" + (
+                "" if offset is None else f", {offset:+d} from its clock's"
+            )
+        return (
+            f"pair begin: {host}\nLucille: {sent}; "
+            f"its pairing is {lucille.collected or 'not collected yet'}"
+        )
 
     def begin(
         self,
@@ -201,6 +241,7 @@ class HostCli:
         running = self.start(*before, "pair", "begin", *argv, stdin=stdin)
         request = self.waiting(running, profile)
         if request is not None:
+            running.detail = lambda: self.phase(lucille, profile)
             lucille.deliver(connect.shown(request.code), self.signer, **delivery)
         return running
 
@@ -249,8 +290,10 @@ def collecting(lucille: FakeLucille, *, every: float = 0.05) -> Iterator[None]:
 
     def collect() -> None:
         while not stop.is_set():
-            if lucille.name is not None and lucille.collect().state == "paired":
-                return
+            if lucille.name is not None:
+                lucille.collected = lucille.collect().state
+                if lucille.collected == "paired":
+                    return
             stop.wait(every)
 
     thread = threading.Thread(target=collect, daemon=True)
@@ -262,9 +305,11 @@ def collecting(lucille: FakeLucille, *, every: float = 0.05) -> Iterator[None]:
         thread.join(30)
 
 
-def until(condition: Callable[[], bool], timeout: float = 30.0) -> None:
-    """Wait until ``condition()`` holds."""
+def until(
+    condition: Callable[[], bool], timeout: float = 30.0, *, what: str = "the condition"
+) -> None:
+    """Wait until ``condition()`` holds; a failure names ``what`` never held."""
     deadline = time.monotonic() + timeout
     while not condition():
-        assert time.monotonic() < deadline, "the condition never held"
+        assert time.monotonic() < deadline, f"{what} never held in {timeout:g} s"
         time.sleep(0.02)

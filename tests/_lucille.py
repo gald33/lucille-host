@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import functools
 import hashlib
 import json
 from collections.abc import Callable, Iterator
@@ -34,6 +35,21 @@ HOST_ID = "lucille-host"
 EXEC = "lucille.exec"
 # A body that :func:`unparsable_bodies` seals as bytes that are not JSON.
 UNPARSABLE = "this body is sealed as bytes that are not JSON"
+# The epochs whose drop rooms Lucille reads for a Connect code, as offsets from its own clock's
+# epoch E: E, E-1, E+1 and E-2 (decisions/0002 §11.4, step 6). The host stretches its code with the
+# epoch of its own clock when it draws it, which need not be the epoch of Lucille's clock when it
+# delivers: an epoch can end in between, and the two clocks can differ.
+EPOCH_OFFSETS = (0, -1, 1, -2)
+
+
+class NoRequest(AssertionError):
+    """No drop room, or more than one, of the epochs Lucille reads holds the host's hello."""
+
+
+@functools.cache
+def _stretched(code: str, at_epoch: int) -> bytes:
+    # The stretch takes a fifth of a second; a deliver makes four.
+    return connect.stretch(code, at_epoch)
 
 
 @contextlib.contextmanager
@@ -107,6 +123,14 @@ class FakeLucille:
         self.pairs = pairing.PairStore(folder / "lucille-pairs", env={})
         self.rooms = sharing.ShareStore(folder / "lucille-pairs", env={})
         self.name: str | None = None
+        # The clock whose epoch Lucille stretches a Connect code with: the hub's, unless a test
+        # sets another.
+        self.clock: Callable[[], float] = lambda: h.now
+        # The epoch of the drop room the last delivery went into, and its offset from the epoch
+        # of Lucille's clock then (None for an ``at_epoch`` a test named); None before one.
+        self.delivered: tuple[int, int | None] | None = None
+        # The state of the pairing when Lucille last collected, by :func:`tests._cli.collecting`.
+        self.collected: str | None = None
 
     def _with(self, **options: Any) -> dict[str, Any]:
         return {"connect": self.connect, "now": self.h.now, **options}
@@ -144,9 +168,11 @@ class FakeLucille:
         **options: Any,
     ) -> str:
         """Answer ``connect <shown>`` as Lucille does (decisions/0002 §11.4, step 6): stretch the
-        code for the epoch (this hub clock's, unless ``at_epoch`` names one), start a pairing
-        whose note names the request's nonce, and post its code into the drop room, signed by
-        ``signer``. Returns the pairing code delivered.
+        code for each epoch of :data:`EPOCH_OFFSETS` of its clock, find the one drop room that
+        holds the host's hello, start a pairing whose note names the request's nonce, and post
+        its code into that room, signed by ``signer``. Returns the pairing code delivered. No
+        room with the hello, or more than one, is :class:`NoRequest`, and nothing is delivered.
+        ``at_epoch``, when given, names the epoch to deliver in instead, whatever the rooms hold.
 
         ``options`` go to the library's ``start``. ``text``, when given, is delivered in place of
         a pairing started here, signed as one would be; ``recode``, when given, makes the text
@@ -156,8 +182,11 @@ class FakeLucille:
         can read it."""
         code = connect.parse_code(shown)
         assert code is not None, shown
-        at = connect.epoch(self.h.now) if at_epoch is None else at_epoch
-        key = connect.stretch(code, at)
+        if at_epoch is None:
+            at, offset = self._request_epoch(code)
+        else:
+            at, offset = at_epoch, None
+        key = _stretched(code, at)
         nonce = connect.nonce(key)
         if text is None:
             options.setdefault("with_token", False)
@@ -175,7 +204,30 @@ class FakeLucille:
         if before_post is not None:
             before_post(text)
         self.drop(key, signer.delivery(text, nonce, sender=sender, handle=handle))
+        self.delivered = (at, offset)
         return text
+
+    def _request_epoch(self, code: str) -> tuple[int, int]:
+        """The epoch whose drop room holds the host's hello for ``code``, of those Lucille reads,
+        and its offset from the epoch of Lucille's clock. It reads all four, as Lucille does."""
+        here = connect.epoch(self.clock())
+        found = [
+            offset
+            for offset in EPOCH_OFFSETS
+            if connect.HELLO
+            in [
+                row.get("body")
+                for row in self.read_drop(_stretched(code, here + offset))
+                if isinstance(row, dict)
+            ]
+        ]
+        if len(found) != 1:
+            offsets = ", ".join(f"{offset:+d}" for offset in found) or "none"
+            raise NoRequest(
+                f"the host's hello is in the drop rooms of epochs {offsets} of Lucille's clock "
+                f"(epoch {here}; {len(EPOCH_OFFSETS)} read), not in exactly one"
+            )
+        return here + found[0], found[0]
 
     def collect(self) -> Any:
         assert self.name is not None
