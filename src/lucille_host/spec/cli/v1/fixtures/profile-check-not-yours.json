@@ -15,7 +15,7 @@
       "kind": "file",
       "uid": 0,
       "look": "(cd -P '/home/me/.config/lucille-host/default' && [ \"$(/bin/pwd -P && echo .)\" = \"$(printf '%s\\n.' '/home/me/.config/lucille-host/default')\" ] && ls -l './policy.toml')",
-      "repair": "(cd -P '/home/me/.config/lucille-host/default' && [ \"$(/bin/pwd -P && echo .)\" = \"$(printf '%s\\n.' '/home/me/.config/lucille-host/default')\" ] && chown 1000 './policy.toml')"
+      "repair": "(cd -P '/home/me/.config/lucille-host/default' && [ \"$(/bin/pwd -P && echo .)\" = \"$(printf '%s\\n.' '/home/me/.config/lucille-host/default')\" ] && chown -h 1000 './policy.toml')"
     },
     {
       "v": 1,
