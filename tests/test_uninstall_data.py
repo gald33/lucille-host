@@ -671,21 +671,22 @@ def test_every_lock_file_of_both_folders_goes_after_everything_else(
     assert not host_env.dirs.config.exists() and not host_env.dirs.state.exists()
 
 
-def _device_of(monkeypatch: pytest.MonkeyPatch, folder: Path, when: Callable[[], bool]) -> None:
-    """Make ``folder`` itself read as on another device than the folder above it, while
-    ``when()`` holds: a disk mounted at the profile's folder, as on macOS, where no table of mounts
-    is read. Only a read of ``folder`` without following a link (``lstat``) is changed."""
-    real = os.lstat
+def _parent_elsewhere(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """Make the folder above ``folder`` (``folder/..``) read as on another device than ``folder``:
+    a disk mounted at the profile's folder itself, as on macOS, where no table of mounts is read.
+    Only that read is changed, so a comparison with ``folder`` itself instead finds nothing."""
+    real = os.stat
+    above = os.path.join(folder, os.pardir)
 
-    def lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+    def stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
         found = real(path, *args, **kwargs)
-        if os.fspath(path) == os.fspath(folder) and when():
+        if kwargs.get("dir_fd") is None and os.fspath(path) == above:
             values = list(found)
             values[2] = found.st_dev + 1  # st_dev
             return os.stat_result(values)
         return found
 
-    monkeypatch.setattr("lucille_host.cli.os.lstat", lstat)
+    monkeypatch.setattr("lucille_host.cli.os.stat", stat)
 
 
 @pytest.mark.parametrize("where", ["state", "config"])
@@ -704,7 +705,7 @@ def test_a_disk_mounted_at_a_folder_itself_is_refused_before_anything_is_deleted
     (folder / "sentinel").write_text("on the disk")
     monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
     monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
-    _device_of(monkeypatch, folder, lambda: True)
+    _parent_elsewhere(monkeypatch, folder)
     before = dict(memory_keyring.items)
     capsys.readouterr()
     assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
@@ -717,34 +718,128 @@ def test_a_disk_mounted_at_a_folder_itself_is_refused_before_anything_is_deleted
     assert host_env.dirs.policy_file.exists()
 
 
-def test_a_disk_mounted_at_a_folder_after_the_check_is_refused_at_the_deletion(
+def _after_the_keyring(monkeypatch: pytest.MonkeyPatch, then: Callable[[], None]) -> None:
+    """Run ``then`` once the keyring items are deleted: between the check and the folders'
+    deletion."""
+    real_delete = store.delete_items
+
+    def delete_items(username: str) -> None:
+        real_delete(username)
+        then()
+
+    monkeypatch.setattr(store, "delete_items", delete_items)
+
+
+def _swap(path: Path, aside: Path) -> Path:
+    """Put another folder at ``path``, as a disk mounted there would show, with a ``state``
+    folder and a file of its own; the folder that was there goes to ``aside``, as a mount covers
+    it. The other folder's file, which must survive."""
+    path.rename(aside)
+    kept = path / "state" / "keep" / "f"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("on the disk")
+    return kept
+
+
+def test_a_disk_mounted_at_the_config_folder_after_the_check_deletes_nothing_through_it(
     host_env: HostEnv,
     memory_keyring: MemoryKeyring,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
+    """The review's race at 1c4663e: on macOS the state folder is inside the config folder, so a
+    disk mounted at the config folder since the check shows a state folder of its own, on its own
+    device, whose parent is the disk's root. Every folder is found again by identity, through the
+    descriptor it is deleted with, before any is deleted."""
     _fill("default", monkeypatch, tmp_path / "docs")
-    folder = host_env.dirs.config
-    (folder / "sentinel").write_text("on the disk")
     monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
     monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
-    deleted: list[str] = []
-    real_delete = store.delete_items
-
-    def delete_items(username: str) -> None:
-        real_delete(username)
-        deleted.append(username)
-
-    monkeypatch.setattr(store, "delete_items", delete_items)
-    _device_of(monkeypatch, folder, lambda: bool(deleted))
+    config = host_env.dirs.config
+    kept: list[Path] = []
+    _after_the_keyring(monkeypatch, lambda: kept.append(_swap(config, tmp_path / "covered")))
     capsys.readouterr()
     assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
-    message = cli.UNINSTALL_FOLDER_MOUNTED_LATE.format(folder=folder)
+    # The first folder found changed: on macOS the state folder, inside the config folder.
+    first = host_env.dirs.state if host_env.dirs.state.is_relative_to(config) else config
+    message = cli.UNINSTALL_CHANGED_LATE.format(folder=first)
     assert _objects(capsys.readouterr().out) == [
         {"v": 1, "type": "error", "code": "other_device", "message": message}
     ]
-    assert (folder / "sentinel").read_text() == "on the disk"
+    assert kept[0].read_text() == "on the disk"
+    # The profile's own folder, covered, was not touched either.
+    assert (tmp_path / "covered" / host_env.dirs.policy_file.name).exists()
+
+
+def test_a_disk_mounted_at_a_folder_above_after_the_check_deletes_nothing_through_it(
+    host_env: HostEnv,
+    memory_keyring: MemoryKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """A disk mounted at the ``lucille-host`` folder above the profile's since the check shows a
+    profile folder of its own at the same path: the folder's identity tells it apart."""
+    _fill("default", monkeypatch, tmp_path / "docs")
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
+    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
+    config = host_env.dirs.config
+    above = config.parent
+    kept: list[Path] = []
+
+    def mount_above() -> None:
+        above.rename(tmp_path / "covered")
+        file = config / "state" / "keep" / "f"
+        file.parent.mkdir(parents=True)
+        file.write_text("on the disk")
+        kept.append(file)
+
+    _after_the_keyring(monkeypatch, mount_above)
+    capsys.readouterr()
+    assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
+    found = _objects(capsys.readouterr().out)
+    assert [o["code"] for o in found] == ["other_device"]
+    assert found[0]["message"] in {
+        cli.UNINSTALL_CHANGED_LATE.format(folder=folder)
+        for folder in (host_env.dirs.state, host_env.dirs.config)
+    }
+    assert kept[0].read_text() == "on the disk"
+
+
+def test_a_folder_swapped_for_a_link_during_the_deletion_is_not_followed(
+    host_env: HostEnv,
+    memory_keyring: MemoryKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """A folder inside the profile's swapped for a symbolic link to an outside folder right after
+    the walk read it: the folder is opened without following a link (``O_NOFOLLOW``), so the
+    deletion stops there, and nothing outside is deleted."""
+    _fill("default", monkeypatch, tmp_path / "docs")
+    inner = host_env.dirs.state / "x" / "y"
+    inner.mkdir(parents=True)
+    (inner / "own").write_text("the profile's")
+    outside = tmp_path / "outside" / "dir"
+    (outside / "deep").mkdir(parents=True)
+    (outside / "deep" / "sentinel").write_text("outside the profile")
+    deleting: list[bool] = []
+    _after_the_keyring(monkeypatch, lambda: deleting.append(True))
+    real = os.stat
+
+    def stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        found = real(path, *args, **kwargs)
+        if deleting and kwargs.get("dir_fd") is not None and os.fsdecode(path) == "y":
+            deleting.clear()
+            inner.rename(inner.with_name("y-aside"))
+            inner.symlink_to(outside)
+        return found
+
+    monkeypatch.setattr("lucille_host.cli.os.stat", stat)
+    capsys.readouterr()
+    assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
+    assert [o["code"] for o in _objects(capsys.readouterr().out)] == ["os_error"]
+    assert (outside / "deep" / "sentinel").read_text() == "outside the profile"
 
 
 def _table_of(tmp_path: Path, points: list[str], device: int) -> None:

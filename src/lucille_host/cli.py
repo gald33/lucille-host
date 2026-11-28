@@ -1970,11 +1970,6 @@ UNINSTALL_FOLDER_MOUNTED: Final = (
     "so what it shows may not be the profile's: unmount it, then run `uninstall-data` again. "
     "Nothing was removed"
 )
-UNINSTALL_FOLDER_MOUNTED_LATE: Final = (
-    "{folder} is on another device than the folder above it (a disk or a folder mounted there "
-    "since the check): nothing was removed through it, and the profile's keyring items and part "
-    "of its folders may be gone. Unmount it, then run `uninstall-data` again"
-)
 UNINSTALL_NO_TABLE: Final = (
     f"the table of mounts ({mounts.MOUNTINFO}) cannot be read, so lucille-host cannot check that "
     "nothing is mounted within the profile's folders. Nothing was removed"
@@ -1983,10 +1978,10 @@ UNINSTALL_NOT_A_FOLDER: Final = (
     "{folder} is not a folder (a symbolic link, or a file), so it is not the profile's own: "
     "nothing was removed"
 )
-UNINSTALL_NOT_A_FOLDER_LATE: Final = (
-    "{folder} is not a folder any more (a symbolic link, or a file, since the check), so it is not "
-    "the profile's own: nothing of it was removed, and the profile's keyring items and part of its "
-    "folders may be gone"
+UNINSTALL_CHANGED_LATE: Final = (
+    "{folder} is not the folder it was at the check: a disk or a folder was mounted at it, or at a "
+    "folder above it, or it was moved, since. No folder was touched, and the profile's keyring "
+    "items are gone. Unmount it, then run `uninstall-data` again"
 )
 UNINSTALL_FAILED_LATE: Final = (
     "{reason} ({path}): the profile's keyring items and part of its folders may be gone. Run "
@@ -1994,9 +1989,11 @@ UNINSTALL_FAILED_LATE: Final = (
 )
 # The systems whose table of mounts uninstall-data must read (mounts.read): Linux, where a bind
 # mount shows a folder of the same filesystem, and so of the same device, somewhere else. On macOS
-# there is no such mount (no bind or null mount): each mount is a device of its own, which the
-# device check finds; and no table is read there, since reading it takes native code or a process,
-# which the runtime does not use (tools/guards/ast_lint.py).
+# every mount a user or root can make is a device of its own, which the device checks find: its
+# nullfs and bindfs take a private Apple entitlement, are read-only, and report a device of their
+# own, and a FUSE mount (bindfs over macFUSE among them) does too. No table is read there, since
+# reading it takes native code or a process, which the runtime does not use
+# (tools/guards/ast_lint.py).
 MOUNT_TABLE_SYSTEMS: Final = frozenset({"linux"})
 
 
@@ -2019,7 +2016,7 @@ def _named(exc: OSError, path: Path) -> OSError:
     return named
 
 
-def _folder_device(folder: Path, *, late: bool = False) -> int | None:
+def _folder_device(folder: Path) -> int | None:
     """The device of ``folder``, read without following a link; None when there is nothing there.
     Anything but a folder is refused, a symbolic link included: what the profile's path names is
     not the host's own then, and nothing of it is deleted. So is a folder on another device than
@@ -2032,11 +2029,9 @@ def _folder_device(folder: Path, *, late: bool = False) -> int | None:
     except FileNotFoundError:
         return None
     if not stat.S_ISDIR(found.st_mode):
-        said = UNINSTALL_NOT_A_FOLDER_LATE if late else UNINSTALL_NOT_A_FOLDER
-        raise _Refused("state_invalid", said.format(folder=folder))
+        raise _Refused("state_invalid", UNINSTALL_NOT_A_FOLDER.format(folder=folder))
     if os.stat(os.path.join(folder, os.pardir)).st_dev != found.st_dev:
-        said = UNINSTALL_FOLDER_MOUNTED_LATE if late else UNINSTALL_FOLDER_MOUNTED
-        raise _Refused("other_device", said.format(folder=folder))
+        raise _Refused("other_device", UNINSTALL_FOLDER_MOUNTED.format(folder=folder))
     return found.st_dev
 
 
@@ -2093,21 +2088,83 @@ def _walk_folder(
             raise _named(exc, path)  # noqa: B904 - _named keeps the cause
 
 
-def _check_folder(folder: Path) -> None:
-    """Refuse, deleting nothing, a profile's folder that is not a folder, or holds anything on
-    another device than its own (a mount point inside it)."""
+# What the check saw of one profile folder: how many folders above it lead to the home folder
+# (None: to the root, for one not under it), and the identity, (st_dev, st_ino), of the folder and
+# of each of those, nearest first.
+_Pin = tuple[int | None, list[tuple[int, int]]]
+
+_FOLDER_FLAGS: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _chain(descriptor: int, steps: int | None) -> list[tuple[int, int]]:
+    """The identity of the folder ``descriptor`` holds, then of each folder above it, reached by
+    ``..`` from the descriptor itself (so from the folder it holds, not from its path), ``steps``
+    of them, or every one up to the root when ``steps`` is None."""
+    found = os.fstat(descriptor)
+    chain = [(found.st_dev, found.st_ino)]
+    current = descriptor
+    try:
+        while steps is None or len(chain) <= steps:
+            above = os.open(os.pardir, _FOLDER_FLAGS, dir_fd=current)
+            if current != descriptor:
+                os.close(current)
+            current = above
+            found = os.fstat(current)
+            if (found.st_dev, found.st_ino) == chain[-1]:
+                break  # The root, whose ``..`` is itself.
+            chain.append((found.st_dev, found.st_ino))
+    finally:
+        if current != descriptor:
+            os.close(current)
+    return chain
+
+
+def _check_folder(folder: Path) -> _Pin | None:
+    """Refuse, deleting nothing, a profile's folder that is not a folder, is on another device
+    than the folder above it, or holds anything on another device than its own (a mount point
+    inside it); and otherwise what the check saw of it (:data:`_Pin`), which the deletion must
+    find again (:func:`_reopen`). None for a folder that is not there."""
     device = _folder_device(folder)
     if device is None:
-        return
+        return None
     descriptor = _open_folder(folder, device, folder)
     try:
         _walk_folder(descriptor, folder, device, delete=False)
+        real = os.path.realpath(folder)
+        rest = mounts.beneath(real, os.path.realpath(paths.home()))
+        steps = len(Path(rest).parts) if rest is not None else None
+        return steps, _chain(descriptor, steps)
     except _OtherDevice as other:
         raise _Refused(
             "other_device", UNINSTALL_OTHER_DEVICE.format(path=other.path, folder=folder)
         ) from None
     finally:
         os.close(descriptor)
+
+
+def _reopen(folder: Path, pin: _Pin | None) -> int | None:
+    """A descriptor of ``folder`` for its deletion, once the folder and every folder above it up
+    to the home folder are what the check saw (:func:`_check_folder`), by identity and through
+    this descriptor: a disk or a folder mounted at any of them since, or one moved, gives another
+    identity, and is refused before anything is deleted. None for a folder that is not there, as
+    it was not at the check."""
+    changed = _Refused("other_device", UNINSTALL_CHANGED_LATE.format(folder=folder))
+    if pin is None:
+        if os.path.lexists(folder):
+            raise changed
+        return None
+    steps, chain = pin
+    try:
+        descriptor = os.open(folder, _FOLDER_FLAGS)
+    except OSError:
+        raise changed from None
+    try:
+        if _chain(descriptor, steps) != chain:
+            raise changed
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor
 
 
 def _check_mounts(folders: Sequence[Path], *, late: bool = False) -> None:
@@ -2131,44 +2188,60 @@ def _check_mounts(folders: Sequence[Path], *, late: bool = False) -> None:
                 raise _Refused("other_device", said.format(point=mount.point, folder=folder))
 
 
-def _delete_folder(folder: Path, *, keep: frozenset[Path]) -> None:
-    """Delete what a profile's folder holds, crossing to no other device (what is mounted inside
-    it since :func:`_check_folder` read it stops the deletion there, and nothing on it is
-    touched); the profile's folders in ``keep`` stay, with the lock files at their top, and with
-    no ``keep`` they go too, and so does this folder. A folder that is not there is no failure."""
-    device = _folder_device(folder, late=True)
-    if device is None:
-        return
-    descriptor = _open_folder(folder, device, folder)
+def _delete_through(descriptor: int, folder: Path, pin: _Pin, *, keep: frozenset[Path]) -> None:
+    """Delete what the profile's folder ``descriptor`` holds, through it, crossing to no other
+    device (what is mounted inside it since the check stops the deletion there, and nothing on it
+    is touched); the profile's folders in ``keep`` stay, with the lock files at their top. With no
+    ``keep`` the folder goes too, removed from the folder above it, reached through ``..`` of the
+    descriptor, and only while the entry there is still this folder."""
+    _, chain = pin
+    device, inode = chain[0]
     try:
         _walk_folder(descriptor, folder, device, delete=True, keep=keep)
     except _OtherDevice as other:
         raise _Refused(
             "other_device", UNINSTALL_OTHER_DEVICE_LATE.format(path=other.path, folder=folder)
         ) from None
+    if keep:
+        return
+    above = os.open(os.pardir, _FOLDER_FLAGS, dir_fd=descriptor)
+    try:
+        found = os.stat(folder.name, dir_fd=above, follow_symlinks=False)
+        if (found.st_dev, found.st_ino) != (device, inode):
+            raise _Refused("other_device", UNINSTALL_CHANGED_LATE.format(folder=folder))
+        os.rmdir(folder.name, dir_fd=above)
     finally:
-        os.close(descriptor)
-    if not keep:
-        os.rmdir(folder)
+        os.close(above)
 
 
-def _remove_folders(folders: Sequence[Path]) -> None:
-    """Delete the profile's folders once its keyring items are gone: the table of mounts is read
-    again, then everything but the folders' own lock files, in every folder, then those lock files
-    and the folders, so that a command of the profile started meanwhile still finds the lock this
-    verb holds, and is refused, until nothing else of the profile is left. A failure past this point
-    says what may be gone already."""
+def _remove_folders(folders: Sequence[Path], pins: Sequence[_Pin | None]) -> None:
+    """Delete the profile's folders once its keyring items are gone. First the table of mounts is
+    read again, and every folder is opened and found to be what the check saw, it and every folder
+    above it (:func:`_reopen`), before any is deleted: on macOS the state folder is inside the
+    config folder, so a disk mounted at the config folder since would show a state folder of its
+    own. Then, through those descriptors, everything but the folders' own lock files, in every
+    folder, then those lock files and the folders, so that a command of the profile started
+    meanwhile still finds the lock this verb holds, and is refused, until nothing else of the
+    profile is left. A failure past this point says what may be gone already."""
+    opened: list[tuple[Path, int, _Pin]] = []
     try:
         _check_mounts(folders, late=True)
-        for folder in folders:
-            _delete_folder(folder, keep=frozenset(folders))
-        for folder in folders:
-            _delete_folder(folder, keep=frozenset())
+        for folder, pin in zip(folders, pins, strict=True):
+            descriptor = _reopen(folder, pin)
+            if descriptor is not None and pin is not None:
+                opened.append((folder, descriptor, pin))
+        for folder, descriptor, pin in opened:
+            _delete_through(descriptor, folder, pin, keep=frozenset(folders))
+        for folder, descriptor, pin in opened:
+            _delete_through(descriptor, folder, pin, keep=frozenset())
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         path = exc.filename if exc.filename is not None else "the profile's folders"
         # Raised from it, so that a refusal of the permissions still names `profile check` (main).
         raise _Refused("os_error", UNINSTALL_FAILED_LATE.format(reason=reason, path=path)) from exc
+    finally:
+        for _, descriptor, _ in opened:
+            os.close(descriptor)
 
 
 def _uninstall_data(args: argparse.Namespace, dirs: paths.Dirs, out: _Out) -> None:
@@ -2184,6 +2257,10 @@ def _uninstall_data(args: argparse.Namespace, dirs: paths.Dirs, out: _Out) -> No
     refused; the deletion itself crosses no device either (:func:`_remove_folders`). A profile with
     nothing left is no failure: the verb can be run again after one that stopped part way."""
     host_state.startup_checks()
+    # A folder that is not one, or a disk mounted at one, is refused before a lock file is made in
+    # it; all is checked again under the locks.
+    for folder in (dirs.state, dirs.config):
+        _folder_device(folder)
     state_dir = paths.ensure_dir(dirs.state)
     with (
         loop.one_at_a_time(state_dir / loop.RUN_LOCK, UNINSTALL_RUNNING, "`uninstall-data`"),
@@ -2199,11 +2276,10 @@ def _uninstall_data(args: argparse.Namespace, dirs: paths.Dirs, out: _Out) -> No
         if record.pair is not None and (record.held or record.accepting is not None):
             raise _Refused("held", UNINSTALL_ROOMS.format(name=record.pair))
         folders = [dirs.state, dirs.config]
-        for folder in folders:
-            _check_folder(folder)
+        pins = [_check_folder(folder) for folder in folders]
         _check_mounts(folders)
         store.delete_items(dirs.profile)
-        _remove_folders(folders)
+        _remove_folders(folders, pins)
     out.say(
         f"uninstalled: profile {dirs.profile}'s keyring items and folders are removed from this "
         "computer",
