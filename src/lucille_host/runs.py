@@ -13,6 +13,10 @@ Each line is a JSON object: ``{"v": 1, "command": ..., "pid": ..., "ppid": ..., 
   otherwise, so that no path outside an app is kept.
 - ``started``: when the command started, in seconds since the epoch.
 
+``uninstall-data`` writes no line where its profile's config folder or state folder is not a folder,
+or is a disk or a folder mounted there (:func:`paths.foreign`): the verb refuses such a folder, and
+writes nothing on it before it does, the state folder and the record included.
+
 It is what lets the Mac app's checks prove that the app started its own host, from the host's own
 word, without catching a process that may run for a fraction of a second (spec/CLI.md section 16).
 Nothing reads it at run time, and nothing sends it anywhere.
@@ -45,7 +49,16 @@ from typing import Final
 
 from lucille_host import paths
 
-__all__ = ["FILE", "KEEP_BYTES", "MAX_BYTES", "MAX_LINE", "RUNTIME_IN_APP", "command_of", "record"]
+__all__ = [
+    "FILE",
+    "KEEP_BYTES",
+    "MAX_BYTES",
+    "MAX_LINE",
+    "RUNTIME_IN_APP",
+    "UNINSTALL",
+    "command_of",
+    "record",
+]
 
 FILE: Final = "runs.jsonl"
 VERSION: Final = 1
@@ -70,6 +83,8 @@ _FLAGS: Final = (
 )
 # Where an app bundle keeps the runtime (tools/macos/build_app.py, RUNTIME_IN_APP).
 RUNTIME_IN_APP: Final = "/Contents/Resources/runtime/bin/lucille-host-runtime"
+# The verb that refuses a profile folder that is foreign (paths.foreign), and writes nothing on it.
+UNINSTALL: Final = "uninstall-data"
 
 
 def command_of(words: Sequence[str], verbs: Sequence[str]) -> tuple[str, str] | None:
@@ -127,7 +142,8 @@ def record(
 ) -> None:
     """Append this command's line to its profile's run record. Never raises, and says nothing:
     a record that cannot be written is skipped. Nothing is written for a line that names no
-    command, for an invalid profile, or as root (the host does not run as root)."""
+    command, for an invalid profile, as root (the host does not run as root), or for
+    ``uninstall-data`` where a folder of the profile is foreign (module docstring)."""
     try:
         named = command_of(words, verbs)
         if named is None or os.geteuid() == 0:
@@ -135,7 +151,10 @@ def record(
         profile, command = named
         if not paths.valid_profile(profile):
             return
-        state = paths.ensure_dir(paths.dirs(profile).state)
+        dirs = paths.dirs(profile)
+        if command == UNINSTALL and (paths.foreign(dirs.state) or paths.foreign(dirs.config)):
+            return
+        state = paths.ensure_dir(dirs.state)
         fields: dict[str, object] = {
             "v": VERSION,
             "command": command,

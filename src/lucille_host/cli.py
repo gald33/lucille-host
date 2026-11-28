@@ -1986,6 +1986,12 @@ UNINSTALL_CHANGED_LATE: Final = (
     "folder above it, or it was moved, since. No folder was touched, and the profile's keyring "
     "items are gone. Unmount it, then run `uninstall-data` again"
 )
+UNINSTALL_MOVED_LATE: Final = (
+    "{folder} is not the folder whose contents were just deleted: it was moved, or a disk or a "
+    "folder was mounted at it, since. The profile's keyring items are gone, and so is all its "
+    "folders held but their lock files at most; {folder} itself, and what is at its place now, "
+    "were left. Unmount it, or move it back, then run `uninstall-data` again"
+)
 UNINSTALL_FAILED_LATE: Final = (
     "{reason} ({path}): the profile's keyring items and part of its folders may be gone. Run "
     "`uninstall-data` again once that can be deleted"
@@ -2097,18 +2103,45 @@ def _walk_folder(
 _Pin = tuple[int | None, list[tuple[int, int]]]
 
 _FOLDER_FLAGS: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+# A folder above a profile's is opened for search only (O_PATH on Linux, O_SEARCH on macOS): its
+# identity is read, a folder is found in it and removed from it, but it is never listed, so one this
+# user may not read is no failure. Where the system has neither, for reading.
+_SEARCH: int
+try:
+    from os import O_PATH as _LINUX_SEARCH
+
+    _SEARCH = _LINUX_SEARCH
+except ImportError:
+    try:
+        from os import O_SEARCH as _MACOS_SEARCH
+
+        _SEARCH = _MACOS_SEARCH
+    except ImportError:
+        _SEARCH = os.O_RDONLY
+_ABOVE_FLAGS: Final = _SEARCH | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
 def _chain(descriptor: int, steps: int | None) -> list[tuple[int, int]]:
     """The identity of the folder ``descriptor`` holds, then of each folder above it, reached by
     ``..`` from the descriptor itself (so from the folder it holds, not from its path), ``steps``
-    of them, or every one up to the root when ``steps`` is None."""
+    of them, or every one up to the root when ``steps`` is None. Each is opened for search only
+    (:data:`_ABOVE_FLAGS`), so one this user may not read, such as a folder of mode 0711 owned by
+    another user above a profile's folder outside the home folder, is no failure. Where one may
+    not be opened even so (a system with no flag to open for search only), the chain stops below
+    it. That is sound: the chain is compared with one taken the same way, so a folder that may be
+    opened since, or no longer, gives a chain of another length, which is refused; a disk or a
+    folder mounted at or above that folder since changes the folder the profile's path reaches,
+    whose own identity is compared all the same; and the deletion goes through the descriptor,
+    never by the path."""
     found = os.fstat(descriptor)
     chain = [(found.st_dev, found.st_ino)]
     current = descriptor
     try:
         while steps is None or len(chain) <= steps:
-            above = os.open(os.pardir, _FOLDER_FLAGS, dir_fd=current)
+            try:
+                above = os.open(os.pardir, _ABOVE_FLAGS, dir_fd=current)
+            except PermissionError:
+                break  # A folder this user may not open: the chain stops below it.
             if current != descriptor:
                 os.close(current)
             current = above
@@ -2196,7 +2229,8 @@ def _delete_through(descriptor: int, folder: Path, pin: _Pin, *, keep: frozenset
     device (what is mounted inside it since the check stops the deletion there, and nothing on it
     is touched); the profile's folders in ``keep`` stay, with the lock files at their top. With no
     ``keep`` the folder goes too, removed from the folder above it, reached through ``..`` of the
-    descriptor, and only while the entry there is still this folder."""
+    descriptor, and only while the entry there is still this folder: refused otherwise, with a
+    message of its own, since what the folder held is gone by then."""
     _, chain = pin
     device, inode = chain[0]
     try:
@@ -2207,11 +2241,15 @@ def _delete_through(descriptor: int, folder: Path, pin: _Pin, *, keep: frozenset
         ) from None
     if keep:
         return
-    above = os.open(os.pardir, _FOLDER_FLAGS, dir_fd=descriptor)
+    above = os.open(os.pardir, _ABOVE_FLAGS, dir_fd=descriptor)
     try:
-        found = os.stat(folder.name, dir_fd=above, follow_symlinks=False)
+        moved = _Refused("other_device", UNINSTALL_MOVED_LATE.format(folder=folder))
+        try:
+            found = os.stat(folder.name, dir_fd=above, follow_symlinks=False)
+        except FileNotFoundError:
+            raise moved from None  # Moved to another folder: its ``..`` is that folder now.
         if (found.st_dev, found.st_ino) != (device, inode):
-            raise _Refused("other_device", UNINSTALL_CHANGED_LATE.format(folder=folder))
+            raise moved
         os.rmdir(folder.name, dir_fd=above)
     finally:
         os.close(above)

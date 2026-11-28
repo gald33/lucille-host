@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ __all__ = [
     "UnsupportedPlatform",
     "dirs",
     "ensure_dir",
+    "foreign",
     "home",
     "os_family",
     "valid_profile",
@@ -172,6 +174,22 @@ def dirs(
     config = _xdg(env, "XDG_CONFIG_HOME", home_folder / ".config") / APP / profile
     state = _xdg(env, "XDG_STATE_HOME", home_folder / ".local" / "state") / APP / profile
     return Dirs(config=config, state=state)
+
+
+def foreign(folder: Path) -> bool:
+    """Whether something is at ``folder`` that is not a folder of the host's own to write in:
+    anything but a folder (a symbolic link included, which is not followed), or a folder on another
+    device than the folder above it (``folder/..``, which the system takes across a mount point to
+    the folder it is mounted on), that is a disk or a folder mounted at it. False where nothing is
+    there. ``uninstall-data`` refuses such a folder (spec/CLI.md section 7), and the run record
+    writes nothing for it then (section 16)."""
+    try:
+        found = os.lstat(folder)
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISDIR(found.st_mode):
+        return True
+    return os.stat(os.path.join(folder, os.pardir)).st_dev != found.st_dev
 
 
 def ensure_dir(path: Path) -> Path:

@@ -768,7 +768,11 @@ Notes:
   device of their own, and so does a FUSE mount. A mount inside a folder is found by the device of each
   entry, and one at a folder itself by the folder's device, which must be that of the folder above it
   (`<folder>/..`), on every system. The check also keeps the identity (`st_dev`, `st_ino`) of each
-  folder and of every folder above it up to the home folder. After the keyring items are deleted and
+  folder and of every folder above it up to the home folder (to the root, for a folder outside it),
+  each opened for search only (`O_PATH` on Linux, `O_SEARCH` on macOS), so that one you may not read
+  (one of mode 0711 owned by another user, say) is no failure; where one may not be opened even so,
+  the identities stop below it, and what is found the same way later must match, so one that may be
+  opened since, or no longer, is refused too. After the keyring items are deleted and
   before any folder is, the table is read again, and every folder is opened, without following a link,
   and found to be that same folder under those same folders, through the descriptor it is then deleted
   with: a disk mounted at a folder or above it since, or a folder moved, is refused, and no folder is
@@ -930,7 +934,7 @@ limit, as it runs every verb, and stops it when the limit passes.
 | `busy` | Another `pair` of this profile is running; for `uninstall-data`, a `run` or a `pair` of it. |
 | `lock_failed` | The lock that keeps one `pair` per profile could not be taken on this filesystem; for `uninstall-data`, that lock or `run`'s. |
 | `held` | This computer already holds a pair: disconnect first. For `uninstall-data`, also work rooms over a pair already gone, which `forget` leaves. |
-| `other_device` | `uninstall-data`: something in the profile's folders is on another device than the folder holding it, a folder is on another device than the folder above it, or a mount point is at or below one of them (a disk, or a folder mounted there, a bind mount of the same filesystem included); or, on Linux, the table of mounts cannot be read; or, after the keyring items are deleted, a folder, or a folder above it up to the home folder, is not the one the check saw (a disk mounted at it since, or a folder moved). Found before the keyring items are deleted, nothing was removed. Found after that and before any folder is deleted, no folder was touched, but the keyring items are gone, and the message says so. While the folders are being deleted, the deletion still crosses no device, so a mount on another device made inside them then stops it there, with nothing on it touched; a bind mount of the same filesystem made inside them then, after the second read, is not found, and what it shows may be deleted (on Linux, making one takes root). Unmount it, then run the verb again. |
+| `other_device` | `uninstall-data`: something in the profile's folders is on another device than the folder holding it, a folder is on another device than the folder above it, or a mount point is at or below one of them (a disk, or a folder mounted there, a bind mount of the same filesystem included); or, on Linux, the table of mounts cannot be read; or, after the keyring items are deleted, a folder, or a folder above it up to the home folder, is not the one the check saw (a disk mounted at it since, or a folder moved). Found before the keyring items are deleted, nothing was removed. Found after that and before any folder is deleted, no folder was touched, but the keyring items are gone, and the message says so. Found when a folder, once emptied, is to be removed from the folder above it, and the entry there is no longer that folder (it was moved, or something was mounted at it, since), the keyring items and all the folders held but their lock files at most are gone; the folder itself, and what is at its place now, are left, and the message says so. While the folders are being deleted, the deletion still crosses no device, so a mount on another device made inside them then stops it there, with nothing on it touched; a bind mount of the same filesystem made inside them then, after the second read, is not found, and what it shows may be deleted (on Linux, making one takes root). Unmount it, then run the verb again. |
 | `bad_code` | That is not a pairing code. |
 | `wrong_hub` | The code is for another hub, not Lucille's (or for a loopback hub `--hub` did not name). |
 | `code_has_token` | The code carries a hub token, and the host takes only codes that do not. |
@@ -1432,7 +1436,10 @@ in the profile's state folder (`~/Library/Application Support/lucille-host/<prof
 `roots check`, `roots add --suggest-alias`, `--version`, a second `run` that finds the profile running,
 and a command that then refuses. So any command, `--version` included, also makes the profile's state
 folder, and each folder above it that is missing, at mode 0700, and sets the state folder to mode 0700
-where it was there already.
+where it was there already. The one exception is `uninstall-data` where the profile's config folder or
+state folder is not a folder (a symbolic link, a file) or is on another device than the folder above it
+(a disk or a folder mounted there): it writes no line, and makes no folder, since it refuses such a folder
+(section 7) and writes nothing on it before it does.
 Where this document says that a command writes or changes nothing, it means nothing but this.
 
 The run record is kept on this computer only: nothing reads it at run time, and nothing sends it anywhere.

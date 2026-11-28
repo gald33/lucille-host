@@ -17,7 +17,7 @@ import pytest
 from keyring.backends.fail import Keyring as FailKeyring
 from keyring.errors import PasswordDeleteError
 
-from lucille_host import cli, credentials, loop, paths, rooms, store
+from lucille_host import cli, credentials, loop, paths, rooms, runs, store
 from lucille_host import state as host_state
 from tests._host import HostEnv, lock_held
 from tests._keyring import MemoryKeyring
@@ -32,6 +32,11 @@ def _main(argv: list[str], monkeypatch: pytest.MonkeyPatch, stdin: str = "") -> 
 
 def _objects(out: str) -> list[dict[str, object]]:
     return [json.loads(line) for line in out.splitlines()]
+
+
+def _records(top: Path) -> dict[Path, bytes]:
+    """Every run record under ``top``, by path, with what it holds."""
+    return {found: found.read_bytes() for found in top.rglob(runs.FILE)}
 
 
 def _fill(profile: str, monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
@@ -325,6 +330,7 @@ def test_a_folder_that_is_a_link_is_refused_before_anything_is_deleted(
     folder.symlink_to(target)
     (target / "sentinel").write_text("outside the profile")
     before = dict(memory_keyring.items)
+    records = _records(tmp_path)
     capsys.readouterr()
     assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
     found = _objects(capsys.readouterr().out)
@@ -333,6 +339,8 @@ def test_a_folder_that_is_a_link_is_refused_before_anything_is_deleted(
     assert memory_keyring.items == before
     assert (target / "sentinel").read_text() == "outside the profile"
     assert folder.is_symlink()
+    # Nothing is written through the link before the refusal, not even the run record's line.
+    assert records and _records(tmp_path) == records
 
 
 def test_links_inside_are_deleted_and_what_they_name_is_not(
@@ -707,6 +715,7 @@ def test_a_disk_mounted_at_a_folder_itself_is_refused_before_anything_is_deleted
     monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
     _parent_elsewhere(monkeypatch, folder)
     before = dict(memory_keyring.items)
+    records = _records(tmp_path)
     capsys.readouterr()
     assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
     message = cli.UNINSTALL_FOLDER_MOUNTED.format(folder=folder)
@@ -714,6 +723,8 @@ def test_a_disk_mounted_at_a_folder_itself_is_refused_before_anything_is_deleted
         {"v": 1, "type": "error", "code": "other_device", "message": message}
     ]
     assert memory_keyring.items == before
+    # The check writes nothing on the disk it checks before it decides, the run record included.
+    assert records and _records(tmp_path) == records
     assert (folder / "sentinel").read_text() == "on the disk"
     assert host_env.dirs.policy_file.exists()
 
@@ -769,6 +780,154 @@ def test_a_disk_mounted_at_the_config_folder_after_the_check_deletes_nothing_thr
     assert kept[0].read_text() == "on the disk"
     # The profile's own folder, covered, was not touched either.
     assert (tmp_path / "covered" / host_env.dirs.policy_file.name).exists()
+
+
+@pytest.mark.parametrize("away", [False, True], ids=["beside", "away"])
+@pytest.mark.parametrize("where", ["state", "config"])
+def test_a_folder_moved_once_emptied_is_left_and_the_message_says_what_is_gone(
+    host_env: HostEnv,
+    memory_keyring: MemoryKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    where: str,
+    away: bool,
+) -> None:
+    """The last step, removing an emptied folder from the folder above it, finds another folder
+    at its place (one moved there, or a disk mounted there, since): that one is left, and so is the
+    emptied folder; the message says that what the folders held is gone, not that nothing was
+    touched. Beside: moved within the folder above, so that the entry found there is another
+    folder, as a disk mounted at it would show. Away: moved to another folder, whose entry of that
+    name is not there."""
+    _fill("default", monkeypatch, tmp_path / "docs")
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
+    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
+    folder = getattr(host_env.dirs, where)
+    aside = (tmp_path if away else folder.parent) / "aside"
+    real_walk = cli._walk_folder
+
+    def walk(descriptor: int, at: Path, device: int, **kwargs: Any) -> None:
+        real_walk(descriptor, at, device, **kwargs)
+        if at == folder and kwargs.get("delete") and not kwargs.get("keep"):
+            folder.rename(aside)
+            folder.mkdir()
+            (folder / "f").write_text("at its place now")
+
+    monkeypatch.setattr("lucille_host.cli._walk_folder", walk)
+    capsys.readouterr()
+    assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
+    message = cli.UNINSTALL_MOVED_LATE.format(folder=folder)
+    assert _objects(capsys.readouterr().out) == [
+        {"v": 1, "type": "error", "code": "other_device", "message": message}
+    ]
+    assert "No folder was touched" not in message
+    assert "all its folders held" in message
+    assert memory_keyring.items == {}
+    # The emptied folder is left, and so is what is at its place now.
+    assert aside.is_dir() and list(aside.iterdir()) == []
+    assert (folder / "f").read_text() == "at its place now"
+
+
+def test_the_other_folder_is_untouched_when_one_is_refused_late_on_the_linux_layout(
+    host_env: HostEnv,
+    memory_keyring: MemoryKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """On Linux the profile's folders are apart, so a disk mounted at the config folder after the
+    check covers nothing of the state folder. Every folder is found again before any is deleted,
+    so the state folder, found first and unchanged, keeps all it holds: a deletion that opened and
+    emptied each folder in turn would have emptied it before the config folder was refused."""
+    monkeypatch.setattr("lucille_host.paths.os_family", lambda platform=None: "linux")
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
+    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
+    dirs = paths.dirs()
+    assert not dirs.state.is_relative_to(dirs.config)
+    _fill("default", monkeypatch, tmp_path / "docs")
+    held = {
+        found.relative_to(dirs.state): found.read_bytes()
+        for found in dirs.state.rglob("*")
+        if found.is_file() and found.name != runs.FILE
+    }
+    assert held
+    kept: list[Path] = []
+    _after_the_keyring(monkeypatch, lambda: kept.append(_swap(dirs.config, tmp_path / "covered")))
+    capsys.readouterr()
+    assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
+    message = cli.UNINSTALL_CHANGED_LATE.format(folder=dirs.config)
+    assert _objects(capsys.readouterr().out) == [
+        {"v": 1, "type": "error", "code": "other_device", "message": message}
+    ]
+    assert kept[0].read_text() == "on the disk"
+    assert (tmp_path / "covered" / dirs.policy_file.name).exists()
+    # The state folder, the other folder, holds all it held.
+    for name, content in held.items():
+        assert (dirs.state / name).read_bytes() == content
+
+
+@pytest.mark.parametrize("where", ["parent", "outside", "outside-no-search"])
+def test_a_folder_above_that_may_not_be_read_is_no_failure(
+    host_env: HostEnv,
+    memory_keyring: MemoryKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    where: str,
+) -> None:
+    """A folder above a profile's folder that this user may not read, such as one of mode 0711
+    owned by another user, is no failure: it is opened for search only, at the check and at the
+    deletion alike. Parent: the folder each profile's folder is removed from. Outside: the
+    profile's folders outside the home folder (XDG_CONFIG_HOME and XDG_STATE_HOME, on the Linux
+    layout), whose identities are kept up to the root. With no flag to open for search only, the
+    identities stop below that folder, and the deletion goes on all the same."""
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
+    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
+    if where.startswith("outside"):
+        monkeypatch.setattr("lucille_host.paths.os_family", lambda platform=None: "linux")
+        top = tmp_path / "srv" / "u"
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(top / "config"))
+        monkeypatch.setenv("XDG_STATE_HOME", str(top / "state"))
+    if where == "outside-no-search":
+        monkeypatch.setattr(cli, "_ABOVE_FLAGS", cli._FOLDER_FLAGS)
+    dirs = paths.dirs()
+    folders = {dirs.state, dirs.config}
+    _fill("default", monkeypatch, tmp_path / "docs")
+    unread = (
+        {tmp_path / "srv"}
+        if where.startswith("outside")
+        else {folder.parent for folder in folders} - folders
+    )
+    capsys.readouterr()
+    try:
+        for folder in unread:
+            folder.chmod(0o311)
+        assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 0
+    finally:
+        for folder in unread:
+            folder.chmod(0o700)
+    assert _objects(capsys.readouterr().out) == [
+        {"v": 1, "type": "uninstalled", "profile": "default"}
+    ]
+    assert not dirs.config.exists() and not dirs.state.exists()
+    assert memory_keyring.items == {}
+
+
+def test_the_identities_are_kept_past_a_folder_that_may_not_be_read(tmp_path: Path) -> None:
+    """Up to the root, past a folder of mode 0311: each folder above is opened for search only."""
+    inner = tmp_path / "srv" / "u" / "profile"
+    inner.mkdir(parents=True)
+    descriptor = os.open(inner, cli._FOLDER_FLAGS)
+    try:
+        (tmp_path / "srv").chmod(0o311)
+        chain = cli._chain(descriptor, None)
+    finally:
+        (tmp_path / "srv").chmod(0o700)
+        os.close(descriptor)
+    root = os.stat("/")
+    srv = os.stat(tmp_path / "srv")
+    assert (srv.st_dev, srv.st_ino) in chain
+    assert chain[-1] == (root.st_dev, root.st_ino)
 
 
 def test_a_disk_mounted_at_a_folder_above_after_the_check_deletes_nothing_through_it(
