@@ -22,7 +22,7 @@ import pytest
 from switchboard import pairing
 from switchboard.testing import hub
 
-from lucille_host import _switchboard, cli, credentials, jobs, store
+from lucille_host import _switchboard, cli, connect, credentials, jobs, store
 from lucille_host.controls import Controls
 from tests import _audit_hook
 from tests._cli import HostCli
@@ -34,6 +34,8 @@ pytestmark = pytest.mark.filterwarnings(
 )
 
 NO_ROOM = "work room: none: this computer holds no work room"
+# The library's own, before any test patches it.
+OPEN_LINK = _switchboard.open_link
 
 
 @pytest.fixture
@@ -243,3 +245,31 @@ def test_no_write_under_home_switchboard(
         )
     else:
         assert _line(seen["running"], "store") == "store: the OS keyring"
+
+
+def test_pair_begin_across_an_epoch_boundary(
+    flow: Flow, h: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The hub's clock stands where the hub was made, and the host's is the wall clock: a hub made
+    # in the last second of an epoch, and a `pair begin` that draws its code in the next, as on
+    # CI (run 46174784124). The host's hello is then in the drop room of epoch E+1 of Lucille's
+    # clock, which Lucille reads too (decisions/0002 §11.4, step 6).
+    boundary = (connect.epoch(time.time()) + 1) * connect.EPOCH_SECONDS
+    if boundary - 1.0 < h.clock.now:
+        boundary += connect.EPOCH_SECONDS
+    h.clock.advance(boundary - 1.0 - h.clock.now)
+    started = time.monotonic()
+    host = flow.cli
+    monkeypatch.setattr(
+        "lucille_host._switchboard.open_link",
+        lambda dirs, config, **_: OPEN_LINK(
+            dirs,
+            config,
+            client_class=host.client_class,
+            clock=lambda: boundary + 1.0 + (time.monotonic() - started),
+        ),
+    )
+    lucille = host.lucille()
+    ran = host.connect(lucille, timeout=20.0)
+    assert ran.rc == 0, ran.text
+    assert f"the SAS is {lucille.sas()}." in ran.out
