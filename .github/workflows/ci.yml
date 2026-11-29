@@ -337,10 +337,26 @@ jobs:
       - name: Measure start-up time, as shipped and with every .pyc removed (decisions/0002 §6)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: uv run --no-project python tools/macos/check_app.py startup --summary "$GITHUB_STEP_SUMMARY"
-      - name: "Check: the host's whole test suite on a copy of the bundled runtime"
+      # The host's whole test suite on a copy of the bundled runtime, in three parts, each a step
+      # with a limit of its own: every third test, from the first, the second and the third
+      # (tests/_shard.py), so that each part takes about a third of the suite's time however the
+      # slow tests are spread between files. Each part makes its copy afresh; the pairing check
+      # uses the last one's. The limit is measured: the whole suite took 14 to 18 minutes on this
+      # runner, and would have taken about 23 on the slowest run seen. The largest part is 40% of
+      # the whole, as it holds the three slowest tests, so it takes 6 to 7.5 minutes, and would
+      # have taken about 9.5 on that run; 15 is half again that (the pull request has the numbers).
+      - name: "Check: the host's whole test suite on a copy of the bundled runtime, part 1 of 3"
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 20
-        run: uv run --no-project python tools/macos/check_app.py suite --copy-to "$RUNNER_TEMP/suite"
+        timeout-minutes: 15
+        run: uv run --no-project python tools/macos/check_app.py suite --copy-to "$RUNNER_TEMP/suite" --shard 1/3
+      - name: "Check: the host's whole test suite on a copy of the bundled runtime, part 2 of 3"
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
+        run: uv run --no-project python tools/macos/check_app.py suite --copy-to "$RUNNER_TEMP/suite" --shard 2/3
+      - name: "Check: the host's whole test suite on a copy of the bundled runtime, part 3 of 3"
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
+        run: uv run --no-project python tools/macos/check_app.py suite --copy-to "$RUNNER_TEMP/suite" --shard 3/3
       # M12 for what the pairing check makes the app do, Set Up and registering its login item
       # among it: a snapshot of ~/Library of its own, and a diff right after it (macOS keeps the
       # item's own record elsewhere, believed to be outside ~/Library, which no diff sees). The diff

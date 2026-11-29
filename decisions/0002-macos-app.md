@@ -2422,7 +2422,9 @@ check from `tools/macos/check_app.py`:
 - the start-up time as shipped and with every `.pyc` removed (§6), and the unsigned app built twice and
   compared (§18), both recorded in the job summary, not gates;
 - the host's whole test suite against a copy of the bundled runtime, with the test dependencies installed
-  into the copy only;
+  into the copy only, in three parts, each a step with a limit of its own: part K runs every third test
+  from the Kth, so the parts together are the whole suite and each takes about a third of its time
+  (`tests/_shard.py`);
 - end to end, with that copy's interpreter, a hub of the check's own on 127.0.0.1 and a stand-in for
   Lucille: the app's profile paired through the command line with the SAS left pending, then, driven
   through System Events, They Match on 0001's gate, `run` as the app's child reading an offered room,

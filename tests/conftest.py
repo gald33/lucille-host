@@ -31,10 +31,33 @@ from lucille_host.jobs import Context
 from lucille_host.ops import OPERATIONS
 from tests._host import HostEnv, MakeContext
 from tests._keyring import MemoryKeyring
+from tests._shard import in_shard, parse_shard
 
 # The non-root user id the host sees under host_env: the tests may run as root, which the host
 # refuses.
 TEST_UID = 1000
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--shard",
+        metavar="K/N",
+        help="run part K of N of the suite: every Nth test, from the Kth (tests/_shard.py)",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    spec = config.getoption("--shard")
+    if spec is None:
+        return
+    try:
+        index, count = parse_shard(spec)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from None
+    keep, drop = in_shard(items, index, count)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+    items[:] = keep
 
 
 @pytest.fixture(autouse=True)

@@ -191,7 +191,9 @@ On the bundle made read-only (CI runs ``chmod -R a-w`` first):
 - ``suite --copy-to DIR``: the host's whole test suite on a copy of the app's runtime: the dev
   and conformance dependencies are installed into the copy only, by hash; the host's wheel and
   agent-switchboard are installed again, by MANIFEST.json's sha256, so that their console
-  scripts sit beside the copy's interpreter, as the suite needs; then pytest runs with it.
+  scripts sit beside the copy's interpreter, as the suite needs; then pytest runs with it. With
+  ``--shard K/N``, pytest runs part K of N of the suite, every Nth test from the Kth
+  (``tests/_shard.py``), after the same setup; CI runs ``1/3`` to ``3/3``, each a step.
 - ``pairing``: end to end, against a Switchboard hub it starts on a loopback port and a fake
   Lucille (``tests/_lucille.py``). It needs Switchboard's hub and the test harness, which it
   imports only when it runs: the macos-app job runs this script with the interpreter of the copy
@@ -2664,9 +2666,29 @@ def suite_reinstall_text(manifest: Mapping[str, Any]) -> str:
     return "".join(f"{name}=={version} --hash=sha256:{digest}\n" for name, version, digest in pins)
 
 
-def check_suite(app: Path, out: Path, copy_to: Path, checker: Checker) -> None:
+def shard_spec(text: str) -> str:
+    """``--shard``'s ``K/N``, refused here unless ``1 <= K <= N``, as tests/_shard.py would refuse
+    it, before the copy is made rather than after."""
+    match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", text)
+    if match is None or int(match.group(1)) > int(match.group(2)):
+        raise argparse.ArgumentTypeError(f"takes K/N with 1 <= K <= N, such as 2/3, not {text!r}")
+    return text
+
+
+def suite_pytest_argv(python: Path, shard: str | None = None) -> list[str]:
+    """pytest over the host's test suite, run by ``python`` (the copy's) in isolated mode and
+    writing no bytecode; with ``shard``, ``K/N``, only part K of N, cut by tests/_shard.py."""
+    argv = [str(python), "-I", "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    return [*argv, "--shard", shard] if shard is not None else argv
+
+
+def check_suite(
+    app: Path, out: Path, copy_to: Path, checker: Checker, *, shard: str | None = None
+) -> None:
     """The host's whole test suite, run by a copy of the app's runtime with the dev and
-    conformance dependencies installed into the copy only."""
+    conformance dependencies installed into the copy only; with ``shard``, ``K/N``, part K of N
+    of it. Every part makes the copy afresh, so each stands alone, and CI runs them all, each a
+    step with a limit of its own."""
     manifest = _manifest(app)
     wheels, problems = find_reference_wheels(manifest, reference_folders(out))
     if not checker.expect(
@@ -2750,14 +2772,10 @@ def check_suite(app: Path, out: Path, copy_to: Path, checker: Checker) -> None:
         key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "UV_"))
     }
     done = subprocess.run(
-        [str(python), "-I", "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"],
-        cwd=build_app.REPO_ROOT,
-        env=clean,
-        check=False,
+        suite_pytest_argv(python, shard), cwd=build_app.REPO_ROOT, env=clean, check=False
     )
-    checker.expect(
-        done.returncode == 0, "the host's whole test suite passes on the copy of the runtime"
-    )
+    what = "the host's whole test suite" if shard is None else f"part {shard} of the host's suite"
+    checker.expect(done.returncode == 0, f"{what} passes on the copy of the runtime")
 
 
 def _running(name: str) -> list[str]:
@@ -8971,6 +8989,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--copy-to", type=Path, help="suite: the folder for the runtime's copy")
     parser.add_argument(
+        "--shard",
+        type=shard_spec,
+        metavar="K/N",
+        help="suite: run part K of N of the test suite, every Nth test (tests/_shard.py)",
+    )
+    parser.add_argument(
         "--from",
         dest="source",
         type=Path,
@@ -9050,7 +9074,7 @@ def _run_check(args: argparse.Namespace, out: Path, checker: Checker) -> None:
     elif check == "startup":
         check_startup(app, work, checker, args.summary)
     elif check == "suite":
-        check_suite(app, out, args.copy_to.resolve(), checker)
+        check_suite(app, out, args.copy_to.resolve(), checker, shard=args.shard)
     elif check == "pairing":
         check_pairing(installed_app_path(), checker, work, args.require_driven)
     elif check == "probe":
