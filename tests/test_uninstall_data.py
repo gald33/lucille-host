@@ -977,6 +977,67 @@ def test_a_disk_mounted_at_a_folder_above_after_the_check_deletes_nothing_throug
     assert kept[0].read_text() == "on the disk"
 
 
+@pytest.mark.parametrize("layout", ["native", "linux"])
+def test_a_folder_moved_under_a_new_folder_above_after_the_check_is_refused_before_any_folder(
+    host_env: HostEnv,
+    memory_keyring: MemoryKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    layout: str,
+) -> None:
+    """The review's probe at 767c6a6: since the check, the folder above the config folder is
+    renamed, a new folder is made in its place, and the config folder is moved into it. The path
+    reaches the very folder the check saw, but not through the folder above it the check saw: the
+    identities of the folders above are compared too (:func:`cli._reopen`), so this is refused
+    before any folder is deleted, and every file of both folders is left."""
+    if layout == "linux":
+        monkeypatch.setattr("lucille_host.paths.os_family", lambda platform=None: "linux")
+    dirs = paths.dirs()
+    _fill("default", monkeypatch, tmp_path / "docs")
+    # After the profile is filled: `roots add` reads the table of mounts on Linux (`on_proc`).
+    monkeypatch.setattr("lucille_host.mounts.MOUNTINFO", str(tmp_path / "no-such-table"))
+    monkeypatch.setattr(cli, "MOUNT_TABLE_SYSTEMS", frozenset())
+    config = dirs.config
+    above = config.parent
+    assert above != paths.home()
+
+    def held() -> dict[Path, bytes]:
+        return {
+            found: found.read_bytes()
+            for folder in (dirs.state, dirs.config)
+            for found in folder.rglob("*")
+            if found.is_file() and found.name != runs.FILE
+        }
+
+    before = held()
+    assert any(found.is_relative_to(dirs.state) for found in before)
+    assert any(found.is_relative_to(dirs.config) for found in before)
+    seen: list[os.stat_result] = []
+
+    def move_under_a_new_folder() -> None:
+        seen.append(os.stat(config))
+        above.rename(tmp_path / "above-renamed")
+        above.mkdir()
+        (tmp_path / "above-renamed" / config.name).rename(config)
+
+    _after_the_keyring(monkeypatch, move_under_a_new_folder)
+    capsys.readouterr()
+    assert _main(["--json", "uninstall-data", "--yes"], monkeypatch) == 1
+    # The very folder the check saw is at the path, under another folder above it.
+    now = os.stat(config)
+    assert (now.st_dev, now.st_ino) == (seen[0].st_dev, seen[0].st_ino)
+    # The first folder found changed: on macOS the state folder, inside the config folder.
+    first = dirs.state if dirs.state.is_relative_to(config) else config
+    message = cli.UNINSTALL_CHANGED_LATE.format(folder=first)
+    assert _objects(capsys.readouterr().out) == [
+        {"v": 1, "type": "error", "code": "other_device", "message": message}
+    ]
+    assert memory_keyring.items == {}
+    # Nothing either folder held is gone or changed: only the verb's own lock files are new.
+    assert before.items() <= held().items()
+
+
 def test_a_folder_swapped_for_a_link_during_the_deletion_is_not_followed(
     host_env: HostEnv,
     memory_keyring: MemoryKeyring,
