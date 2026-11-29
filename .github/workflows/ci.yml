@@ -22,13 +22,20 @@ concurrency:
 
 jobs:
   test:
-    name: test (${{ matrix.os }}, Python ${{ matrix.python }})
+    name: test (${{ matrix.os }}, Python ${{ matrix.python }}, part ${{ matrix.part }} of 2)
     runs-on: ${{ matrix.os }}
+    # The suite runs in two parts, each a job: every other test, from the first or the second
+    # (--shard, tests/_shard.py), so the two together are the whole suite. Whole, it took 12 to
+    # 16 minutes on macOS and 10 to 15 on Ubuntu, then about 4 more on both from 2026-11-28, when
+    # the tests' Lucille began to stretch each code it delivers for four epochs: up to about 21
+    # minutes on the slowest macOS runner seen, past this limit. The larger part is 51% of the
+    # whole: about 11 minutes on that runner, with the setup. 20 minutes is 1.8 times it.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        part: [1, 2]
         # Each minor version the package names is pinned to one patch, the newest that uv's pinned
         # version below can download for both runners, so both test the same build. Given only a
         # minor version, a runner may take a Python already on its image instead (macOS took its
@@ -38,9 +45,14 @@ jobs:
         python: ["3.11.15", "3.13.14", "3.14.6"]
         include:
           # 3.12 on Ubuntu only: macOS runners are short of capacity, and 3.11 and 3.13 there
-          # bracket it.
+          # bracket it. Each part is an entry of its own: an entry without one would add a third
+          # job, of the whole suite, instead of a part to each 3.12 job.
           - os: ubuntu-latest
             python: "3.12.13"
+            part: 1
+          - os: ubuntu-latest
+            python: "3.12.13"
+            part: 2
     env:
       # Only a Python uv downloads itself, never one already on the image, whose build can differ
       # at the same patch.
@@ -77,8 +89,10 @@ jobs:
         run: |
           uv run --no-sync python -VV
           uv run --no-sync python -c 'import os, platform, sys; print(os.path.realpath(sys.executable)); print(sys.base_prefix); sys.exit(platform.python_version() != os.environ["PINNED"])'
-      - name: Test
-        run: uv run --no-sync pytest -q
+      - name: Test, part ${{ matrix.part }} of 2
+        env:
+          PART: ${{ matrix.part }}
+        run: uv run --no-sync pytest -q --shard "$PART/2"
 
   guards:
     runs-on: ubuntu-latest

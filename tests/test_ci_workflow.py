@@ -696,9 +696,13 @@ def test_the_test_job_runs_each_python_the_package_names_each_on_one_patch() -> 
     matrix = job["strategy"]["matrix"]
     assert matrix["os"] == ["ubuntu-latest", "macos-latest"]
     # 3.12 runs on Ubuntu alone: macOS runners are short, and 3.11 and 3.13 there bracket it.
-    assert matrix["include"] == [{"os": "ubuntu-latest", "python": "3.12.13"}]
+    # Each part of it is an entry (test_the_test_job_runs_the_suite_in_parts_...).
+    assert matrix["include"] == [
+        {"os": "ubuntu-latest", "python": "3.12.13", "part": part} for part in matrix["part"]
+    ]
     pythons = sorted(
-        [*matrix["python"], *(entry["python"] for entry in matrix["include"])],
+        # The include list names 3.12 once for each part.
+        [*matrix["python"], *dict.fromkeys(entry["python"] for entry in matrix["include"])],
         key=lambda python: tuple(map(int, python.split("."))),
     )
     assert all(re.fullmatch(r"3\.[0-9]+\.[0-9]+", python) for python in pythons), pythons
@@ -2297,6 +2301,35 @@ def test_the_suite_runs_in_parts_that_together_are_the_whole_suite() -> None:
         )
         assert step["if"] == "${{ !cancelled() && steps.build.outcome == 'success' }}"
         assert step["timeout-minutes"] == 15
+
+
+def test_the_test_job_runs_the_suite_in_parts_that_together_are_the_whole_suite() -> None:
+    # Each OS and Python of the test job runs parts 1 to N of N of the suite, each a job: together,
+    # every test once (tests/test_shard.py shows the parts are the whole suite's collection).
+    job = _ci()["jobs"]["test"]
+    matrix = job["strategy"]["matrix"]
+    count = len(matrix["part"])
+    assert count == 2
+    assert matrix["part"] == list(range(1, count + 1))
+    # Every entry the include list adds names a part, or it would be a job of the whole suite
+    # beside the parts instead of a part (an entry that changes a value of the matrix is a job of
+    # its own); and each OS and Python it adds has every part.
+    added = matrix["include"]
+    assert all(entry.get("part") in matrix["part"] for entry in added), added
+    pairs = {(entry["os"], entry["python"]) for entry in added}
+    assert sorted((entry["os"], entry["python"], entry["part"]) for entry in added) == sorted(
+        (os_, python, part) for os_, python in pairs for part in matrix["part"]
+    )
+    assert job["name"] == (
+        f"test (${{{{ matrix.os }}}}, Python ${{{{ matrix.python }}}}, part ${{{{ matrix.part }}}} "
+        f"of {count})"
+    )
+    (test,) = [step for step in job["steps"] if str(step.get("name", "")).startswith("Test")]
+    assert test["name"] == f"Test, part ${{{{ matrix.part }}}} of {count}"
+    assert test["env"] == {"PART": "${{ matrix.part }}"}
+    assert test["run"] == f'uv run --no-sync pytest -q --shard "$PART/{count}"'
+    # The limit holds a part on the slowest runner seen with room to spare (ci.yml says how).
+    assert job["timeout-minutes"] == 20
 
 
 def _check_app_function(name: str) -> str:
