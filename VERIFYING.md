@@ -20,7 +20,10 @@ untested by a third party.
 pull request, and when started by hand. It has no path filter.
 - Job `test`, on GitHub-hosted `ubuntu-latest` and `macos-latest`, with Python 3.11.15, 3.13.14 and
   3.14.6, and on `ubuntu-latest` with 3.12.13 too (below): it runs `uv sync --locked --extra conformance`, then `pytest`. `--locked` fails if
-  `uv.lock` does not match `pyproject.toml`, so the exact pins you read are the pins that ran.
+  `uv.lock` does not match `pyproject.toml`, so the exact pins you read are the pins that ran. Each of
+  those runs the suite in two parts, each a job of its own, `part 1 of 2` and `part 2 of 2`: every other
+  test, from the first or the second (`pytest --shard K/2`, `tests/_shard.py`), so the two together are
+  the whole suite.
 - Job `guards`, on `ubuntu-latest`: it runs the five guards below on the whole repository, then
   `ruff check` and `ruff format --check`.
 - Job `macos-app`, on GitHub-hosted `macos-15` (Apple silicon): it builds the Mac app, Capsule, and its

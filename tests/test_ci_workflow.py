@@ -696,9 +696,13 @@ def test_the_test_job_runs_each_python_the_package_names_each_on_one_patch() -> 
     matrix = job["strategy"]["matrix"]
     assert matrix["os"] == ["ubuntu-latest", "macos-latest"]
     # 3.12 runs on Ubuntu alone: macOS runners are short, and 3.11 and 3.13 there bracket it.
-    assert matrix["include"] == [{"os": "ubuntu-latest", "python": "3.12.13"}]
+    # Each part of it is an entry (test_the_test_job_runs_the_suite_in_parts_...).
+    assert matrix["include"] == [
+        {"os": "ubuntu-latest", "python": "3.12.13", "part": part} for part in matrix["part"]
+    ]
     pythons = sorted(
-        [*matrix["python"], *(entry["python"] for entry in matrix["include"])],
+        # The include list names 3.12 once for each part.
+        [*matrix["python"], *dict.fromkeys(entry["python"] for entry in matrix["include"])],
         key=lambda python: tuple(map(int, python.split("."))),
     )
     assert all(re.fullmatch(r"3\.[0-9]+\.[0-9]+", python) for python in pythons), pythons
@@ -780,8 +784,8 @@ def test_the_pairing_check_runs_with_the_suites_copy_of_the_runtime() -> None:
     # copy's interpreter, with the flags the suite runs pytest with; the step refuses to go on
     # unless exactly one such interpreter is there.
     suite = [index for index, run in enumerate(runs) if "check_app.py suite" in run]
-    assert len(suite) == 1 and suite[0] < pairing[0]
-    assert '--copy-to "$RUNNER_TEMP/suite"' in runs[suite[0]]
+    assert suite and suite[-1] < pairing[0]
+    assert all('--copy-to "$RUNNER_TEMP/suite"' in runs[index] for index in suite)
     assert step["run"].splitlines() == [
         f'set -- "$RUNNER_TEMP"/suite/*.app/{build_app.RUNTIME_IN_APP}',
         'if [ "$#" -ne 1 ] || [ ! -x "$1" ]; then echo "the suite step made no copy of the '
@@ -815,14 +819,17 @@ def test_the_pairing_check_runs_with_the_suites_copy_of_the_runtime() -> None:
     ):
         job = doc["jobs"][job_id]
         for name in names:
-            (found,) = [
+            found = [
                 found
                 for found in _steps(doc, job_id)
                 if re.search(rf"check_app\.py {name}\b", str(found.get("run", "")))
             ]
-            limit = found.get("timeout-minutes")
-            assert isinstance(limit, int), (job_id, name)
-            assert 0 < limit <= job["timeout-minutes"] // 2, (job_id, name)
+            # The suite runs in parts, each a step; every other check is one step.
+            assert len(found) == 3 if name == "suite" else len(found) == 1, (job_id, name)
+            for each in found:
+                limit = each.get("timeout-minutes")
+                assert isinstance(limit, int), (job_id, name)
+                assert 0 < limit <= job["timeout-minutes"] // 2, (job_id, name)
     assert not any("check_app.py pairing" in run for run in _runs(doc, "macos-smoke"))
 
 
@@ -835,7 +842,9 @@ def test_the_pairing_step_finds_the_interpreter_the_suite_check_installs_into(
     # interpreter it installed into.
     doc = _ci()
     runs = _runs(doc, "macos-app")
-    (suite,) = [shlex.split(run) for run in runs if "check_app.py suite" in run]
+    # Each part of the suite makes the copy afresh, the same way; the last one's is what the
+    # pairing step finds.
+    suite = [shlex.split(run) for run in runs if "check_app.py suite" in run][-1]
     (pairing,) = [run for run in runs if "check_app.py pairing" in run]
     runner_temp = tmp_path / "runner"
     copy_to = Path(suite[suite.index("--copy-to") + 1].replace("$RUNNER_TEMP", str(runner_temp)))
@@ -2250,6 +2259,77 @@ def test_suite_install_argv(tmp_path: Path) -> None:
         "agent-switchboard",
     ]
     assert second[-2:] == ["-r", str(tmp_path / "again.txt")]
+
+
+def test_suite_pytest_argv_and_the_shard_option(tmp_path: Path) -> None:
+    python = tmp_path / "lucille-host-runtime"
+    whole = check_app.suite_pytest_argv(python)
+    assert whole == [str(python), "-I", "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    assert check_app.suite_pytest_argv(python, "2/3") == [*whole, "--shard", "2/3"]
+    # check_app.py refuses a part that tests/_shard.py would, before it makes the copy.
+    for spec in ("1/1", "1/3", "3/3", "12/40"):
+        assert check_app.shard_spec(spec) == spec
+    for spec in ("0/3", "4/3", "3", "1/0", "a/b", "1/3/5", " 1/3", "01/3", "-1/3"):
+        with pytest.raises(Exception, match="K/N"):
+            check_app.shard_spec(spec)
+    args = check_app._parser().parse_args(["suite", "--copy-to", "x", "--shard", "1/3"])
+    assert args.shard == "1/3"
+    assert check_app._parser().parse_args(["suite", "--copy-to", "x"]).shard is None
+
+
+def test_the_suite_runs_in_parts_that_together_are_the_whole_suite() -> None:
+    # The suite's steps on macos-app run parts 1 to N of N, in order and one after another, each
+    # with the same copy folder, the same condition and a limit of its own: together, every test
+    # once (tests/test_shard.py shows the parts are the whole suite's collection).
+    doc = _ci()
+    steps = _steps(doc, "macos-app")
+    found = [
+        index for index, step in enumerate(steps) if "check_app.py suite" in str(step.get("run"))
+    ]
+    assert found == list(range(found[0], found[0] + len(found)))
+    count = len(found)
+    assert count == 3
+    for part, index in enumerate(found, start=1):
+        step = steps[index]
+        assert step["run"] == (
+            "uv run --no-project python tools/macos/check_app.py suite "
+            f'--copy-to "$RUNNER_TEMP/suite" --shard {part}/{count}'
+        )
+        assert step["name"] == (
+            "Check: the host's whole test suite on a copy of the bundled runtime, "
+            f"part {part} of {count}"
+        )
+        assert step["if"] == "${{ !cancelled() && steps.build.outcome == 'success' }}"
+        assert step["timeout-minutes"] == 15
+
+
+def test_the_test_job_runs_the_suite_in_parts_that_together_are_the_whole_suite() -> None:
+    # Each OS and Python of the test job runs parts 1 to N of N of the suite, each a job: together,
+    # every test once (tests/test_shard.py shows the parts are the whole suite's collection).
+    job = _ci()["jobs"]["test"]
+    matrix = job["strategy"]["matrix"]
+    count = len(matrix["part"])
+    assert count == 2
+    assert matrix["part"] == list(range(1, count + 1))
+    # Every entry the include list adds names a part, or it would be a job of the whole suite
+    # beside the parts instead of a part (an entry that changes a value of the matrix is a job of
+    # its own); and each OS and Python it adds has every part.
+    added = matrix["include"]
+    assert all(entry.get("part") in matrix["part"] for entry in added), added
+    pairs = {(entry["os"], entry["python"]) for entry in added}
+    assert sorted((entry["os"], entry["python"], entry["part"]) for entry in added) == sorted(
+        (os_, python, part) for os_, python in pairs for part in matrix["part"]
+    )
+    assert job["name"] == (
+        f"test (${{{{ matrix.os }}}}, Python ${{{{ matrix.python }}}}, part ${{{{ matrix.part }}}} "
+        f"of {count})"
+    )
+    (test,) = [step for step in job["steps"] if str(step.get("name", "")).startswith("Test")]
+    assert test["name"] == f"Test, part ${{{{ matrix.part }}}} of {count}"
+    assert test["env"] == {"PART": "${{ matrix.part }}"}
+    assert test["run"] == f'uv run --no-sync pytest -q --shard "$PART/{count}"'
+    # The limit holds a part on the slowest runner seen with room to spare (ci.yml says how).
+    assert job["timeout-minutes"] == 20
 
 
 def _check_app_function(name: str) -> str:
