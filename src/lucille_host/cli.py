@@ -2103,22 +2103,27 @@ def _walk_folder(
 _Pin = tuple[int | None, list[tuple[int, int]]]
 
 _FOLDER_FLAGS: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-# A folder above a profile's is opened for search only (O_PATH on Linux, O_SEARCH on macOS): its
-# identity is read, a folder is found in it and removed from it, but it is never listed, so one this
-# user may not read is no failure. Where the system has neither, for reading.
-_SEARCH: int
-try:
-    from os import O_PATH as _LINUX_SEARCH
 
-    _SEARCH = _LINUX_SEARCH
-except ImportError:
+
+def _search_flag() -> int:
+    """The flag that opens a folder for search only: O_PATH on Linux, O_SEARCH on macOS, read from
+    ``os`` when called. A folder above a profile's is opened so (:data:`_ABOVE_FLAGS`): its identity
+    is read, a folder is found in it and removed from it, but it is never listed, so one this user
+    may not read is no failure. Where the system has neither, O_RDONLY: opened for reading."""
     try:
-        from os import O_SEARCH as _MACOS_SEARCH
-
-        _SEARCH = _MACOS_SEARCH
+        from os import O_PATH as linux_search
     except ImportError:
-        _SEARCH = os.O_RDONLY
-_ABOVE_FLAGS: Final = _SEARCH | os.O_DIRECTORY | os.O_NOFOLLOW
+        pass
+    else:
+        return linux_search
+    try:
+        from os import O_SEARCH as macos_search
+    except ImportError:
+        return os.O_RDONLY
+    return macos_search
+
+
+_ABOVE_FLAGS: Final = _search_flag() | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
 def _chain(descriptor: int, steps: int | None) -> list[tuple[int, int]]:
