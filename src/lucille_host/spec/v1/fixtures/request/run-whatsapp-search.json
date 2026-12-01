@@ -1,0 +1,25 @@
+{
+  "description": "whatsapp.search for a phrase in one chat, between two days.",
+  "valid": true,
+  "schema_valid": true,
+  "expect": {
+    "reply": {
+      "status": "done"
+    }
+  },
+  "body": {
+    "v": "lucille.exec/1",
+    "dir": "request",
+    "job_id": "00000000-0000-4000-8000-000000001509",
+    "op": "whatsapp.search",
+    "args": {
+      "root": "docs",
+      "query": "dinner on friday",
+      "chat": 42,
+      "since": "2026-11-01",
+      "before": "2026-12-01",
+      "limit": 10
+    },
+    "not_after": 1767229200
+  }
+}

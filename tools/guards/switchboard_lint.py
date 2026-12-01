@@ -80,8 +80,9 @@ In the runtime package:
   private member of a library object, such as ``Client._call``, which posts to any hub path,
   would get past every rule above. One exception, :data:`DOCUMENTED_UNDERSCORE`: ``os._exit``,
   which Python documents as public, in the credential children alone: ``github.read``'s
-  (``src/lucille_host/proxy.py``), the Gmail operations' (``src/lucille_host/gmail.py``) and
-  ``credential.ask``'s (``src/lucille_host/asks.py``).
+  (``src/lucille_host/proxy.py``), the Gmail operations' (``src/lucille_host/gmail.py``),
+  ``credential.ask``'s (``src/lucille_host/asks.py``), and the WhatsApp operations'
+  (``src/lucille_host/whatsapp.py``).
 
 What this lint cannot see. It checks names written in the source, resolved through the file's
 imports and through the wrapper; a module re-exported by another module is not followed (the AST
@@ -135,6 +136,7 @@ SWITCHBOARD_MODULE = "src/lucille_host/_switchboard.py"
 DOCUMENTED_UNDERSCORE: Mapping[str, frozenset[str]] = {
     "src/lucille_host/proxy.py": frozenset({"os._exit"}),
     "src/lucille_host/gmail.py": frozenset({"os._exit"}),
+    "src/lucille_host/whatsapp.py": frozenset({"os._exit"}),
     "src/lucille_host/asks.py": frozenset({"os._exit"}),
 }
 WRAPPER = "lucille_host._switchboard"

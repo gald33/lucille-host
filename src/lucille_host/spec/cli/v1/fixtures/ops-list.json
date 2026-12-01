@@ -116,6 +116,39 @@
       "sends": "Lucille learns only whether you saved the credential it asked for or declined. You type it on this computer; it is never sent to Lucille.",
       "sends_file_content": false,
       "diagnostic": false
+    },
+    {
+      "v": 1,
+      "type": "op",
+      "name": "whatsapp.chats",
+      "state": "disabled",
+      "enabled": false,
+      "summary": "List your WhatsApp chats",
+      "sends": "Lucille gets the names of up to 200 of your WhatsApp chats, whether each is a group, when its last message came and how many are unread, never a phone number. It reads the WhatsApp app's database in the folder you chose, never WhatsApp's servers.",
+      "sends_file_content": true,
+      "diagnostic": false
+    },
+    {
+      "v": 1,
+      "type": "op",
+      "name": "whatsapp.search",
+      "state": "disabled",
+      "enabled": false,
+      "summary": "Search your WhatsApp messages",
+      "sends": "Lucille gets up to 50 messages whose text contains its words: each one's chat, date, sender's name and up to 4 KB of its text, never a phone number, a photo, a voice note or a file.",
+      "sends_file_content": true,
+      "diagnostic": false
+    },
+    {
+      "v": 1,
+      "type": "op",
+      "name": "whatsapp.read",
+      "state": "disabled",
+      "enabled": false,
+      "summary": "Read one WhatsApp chat",
+      "sends": "Lucille gets the latest messages of one chat it names, up to 200: each one's date, sender's name and up to 4 KB of its text, never a phone number, a photo, a voice note or a file.",
+      "sends_file_content": true,
+      "diagnostic": false
     }
   ]
 }

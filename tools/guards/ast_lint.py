@@ -124,7 +124,8 @@ In the runtime package, ``src/lucille_host/`` except ``src/lucille_host/conforma
   the Switchboard-surface lint keeps to one module and a listed surface) and ``lucille_host``
   itself. ``src/lucille_host/_exec.py`` may also import the modules in :data:`EXEC_IMPORTS`, and
   ``src/lucille_host/proxy.py`` (``github.read``'s child) and ``src/lucille_host/gmail.py`` (the
-  Gmail operations' child) those in :data:`PROXY_IMPORTS`, and ``src/lucille_host/verify.py``
+  Gmail operations' child) those in :data:`PROXY_IMPORTS`, ``src/lucille_host/whatsapp.py`` (the
+  WhatsApp operations' child) those in :data:`WHATSAPP_IMPORTS`, and ``src/lucille_host/verify.py``
   (the ``verify`` verb's checks) those in :data:`VERIFY_IMPORTS`. A
   relative import resolves into this package and is allowed, except one of the conformance
   package: the runtime may not import or use ``lucille_host.conformance``, which is not held to
@@ -301,6 +302,9 @@ GMAIL_MODULE = "src/lucille_host/gmail.py"
 # their own (decisions/0003, "First use" and "Second use").
 PROXY_MODULES = frozenset({PROXY_MODULE, GMAIL_MODULE})
 SPAWN_MODULE = "src/lucille_host/conformance/_spawn.py"
+# The WhatsApp operations' child: a separate process the catalog starts, which reads a copy of the
+# Mac app's database and opens no connection.
+WHATSAPP_MODULE = "src/lucille_host/whatsapp.py"
 # The checks of the `verify` verb, which reach PyPI and sigstore (decisions/0001, "Packaging,
 # releases and verification").
 VERIFY_MODULE = "src/lucille_host/verify.py"
@@ -414,6 +418,16 @@ PROXY_IMPORTS = frozenset(
         "ipaddress",  # the fixed list of addresses the proxy may connect to
         "socket",  # resolves api.github.com and connects to a vetted address
         "ssl",  # TLS for api.github.com, against certifi's bundle
+    }
+)
+
+# What src/lucille_host/whatsapp.py may import as well: it is the WhatsApp operations' child, a
+# separate process the catalog starts, and reads a private copy of the Mac app's SQLite database.
+# Of sqlite3 it uses connect, execute and fetch only; extension loading
+# (Connection.enable_load_extension, load_extension) is off unless asked for, and it never asks.
+WHATSAPP_IMPORTS = frozenset(
+    {
+        "sqlite3",  # whatsapp.py: reads the copy of ChatStorage.sqlite, with PRAGMA query_only
     }
 )
 
@@ -754,14 +768,16 @@ PROGRAM_CONSTANTS: Mapping[str, str] = {
 
 
 def zone_of(rel: str) -> str:
-    """Which rule set a file falls under: exec, proxy, verify, spawn, conformance, runtime or
-    other."""
+    """Which rule set a file falls under: exec, proxy, verify, whatsapp, spawn, conformance,
+    runtime or other."""
     if rel == EXEC_MODULE:
         return "exec"
     if rel in PROXY_MODULES:
         return "proxy"
     if rel == VERIFY_MODULE:
         return "verify"
+    if rel == WHATSAPP_MODULE:
+        return "whatsapp"
     if rel == SPAWN_MODULE:
         return "spawn"
     if rel.startswith(CONFORMANCE_PREFIX):
@@ -1212,14 +1228,18 @@ def _runtime_imports(
 ) -> list[Violation]:
     """The runtime package: imports off the allowlist, modules reached through a re-export that
     are off it, and any import or use of the conformance package."""
-    extra = {"exec": EXEC_IMPORTS, "proxy": PROXY_IMPORTS, "verify": VERIFY_IMPORTS}.get(
-        zone, frozenset()
-    )
+    extra = {
+        "exec": EXEC_IMPORTS,
+        "proxy": PROXY_IMPORTS,
+        "verify": VERIFY_IMPORTS,
+        "whatsapp": WHATSAPP_IMPORTS,
+    }.get(zone, frozenset())
     allowed = RUNTIME_IMPORTS | extra
     where = "RUNTIME_IMPORTS" + {
         "exec": " and EXEC_IMPORTS",
         "proxy": " and PROXY_IMPORTS",
         "verify": " and VERIFY_IMPORTS",
+        "whatsapp": " and WHATSAPP_IMPORTS",
     }.get(zone, "")
     package = package_of(rel)
     found: list[Violation] = []
@@ -1277,6 +1297,7 @@ KNOWN_MODULES = (
     | EXEC_IMPORTS
     | PROXY_IMPORTS
     | VERIFY_IMPORTS
+    | WHATSAPP_IMPORTS
     | SUBMODULES
     | {target for targets in REEXPORTS.values() for target in targets}
 )
@@ -1453,7 +1474,7 @@ def check_source(
     found.extend(import_alias_conflicts(tree, package_of(rel), rel))
     refs = references(tree, rel)
     imported = _imported_modules(tree)
-    if zone in ("runtime", "exec", "proxy", "verify"):
+    if zone in ("runtime", "exec", "proxy", "verify", "whatsapp"):
         found.extend(_runtime_imports(tree, refs, rel, zone, exports))
     if in_package:
         found.extend(_import_path_problems(tree, refs, rel))
@@ -1488,14 +1509,14 @@ def check_source(
         problem = _launcher_problem(names, ref)
         if problem is not None:
             found.append(Violation(rel, ref.line, "launcher", problem))
-        if zone in ("runtime", "exec", "proxy", "verify"):
+        if zone in ("runtime", "exec", "proxy", "verify", "whatsapp"):
             value = _module_value(ref, rel, modules, exports, imported)
             if value is not None:
                 found.append(value)
             problem = _keyring_problem(ref, exports)
             if problem is not None:
                 found.append(Violation(rel, ref.line, "keyring-surface", problem))
-        if zone in ("runtime", "proxy", "verify"):
+        if zone in ("runtime", "proxy", "verify", "whatsapp"):
             hits = _spawn_hits(names, ref)
             if hits:
                 found.append(

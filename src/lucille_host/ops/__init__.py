@@ -627,6 +627,79 @@ _GMAIL_ENTRIES: Final = (
     ),
 )
 
+
+def _whatsapp_argv(name: str) -> tuple[str, ...]:
+    return (
+        HOST_PYTHON,
+        *("-I", "-B", "-W", "ignore", "-X", "utf8", "-m", "lucille_host.whatsapp"),
+        *("--", name, ARGS_JSON),
+    )
+
+
+_CHAT_ID: Final = {"type": "integer", "minimum": 1, "maximum": 2**31 - 1}
+
+_WHATSAPP_ENTRIES: Final = (
+    (
+        "whatsapp.chats",
+        ["root"],
+        {
+            "root": _ROOT,
+            "query": _text(128),
+            "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+        },
+        About(
+            summary="List your WhatsApp chats",
+            sends=(
+                "Lucille gets the names of up to 200 of your WhatsApp chats, whether each is a "
+                "group, when its last message came and how many are unread, never a phone "
+                "number. It reads the WhatsApp app's database in the folder you chose, never "
+                "WhatsApp's servers."
+            ),
+            sends_file_content=True,
+        ),
+    ),
+    (
+        "whatsapp.search",
+        ["root", "query"],
+        {
+            "root": _ROOT,
+            "query": _text(256),
+            "chat": _CHAT_ID,
+            "since": _date(),
+            "before": _date(),
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+        },
+        About(
+            summary="Search your WhatsApp messages",
+            sends=(
+                "Lucille gets up to 50 messages whose text contains its words: each one's chat, "
+                "date, sender's name and up to 4 KB of its text, never a phone number, a photo, "
+                "a voice note or a file."
+            ),
+            sends_file_content=True,
+        ),
+    ),
+    (
+        "whatsapp.read",
+        ["root", "chat"],
+        {
+            "root": _ROOT,
+            "chat": _CHAT_ID,
+            "before_id": _CHAT_ID,
+            "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+        },
+        About(
+            summary="Read one WhatsApp chat",
+            sends=(
+                "Lucille gets the latest messages of one chat it names, up to 200: each one's "
+                "date, sender's name and up to 4 KB of its text, never a phone number, a photo, "
+                "a voice note or a file."
+            ),
+            sends_file_content=True,
+        ),
+    ),
+)
+
 _ENTRIES = (
     # Runs no process. Its reply is the document of spec/PROTOCOL.md section 11.
     _entry(
@@ -809,6 +882,20 @@ _ENTRIES = (
         args_rule="credential-ask-args",
         timeout_s=270,
     ),
+    # Read WhatsApp's messages from the Mac app's own database, in a folder the user added
+    # (lucille_host/whatsapp.py). Each runs lucille_host.whatsapp in that folder, which copies the
+    # database and its log, reads the copy only, and never contacts WhatsApp.
+    *(
+        _entry(
+            name,
+            _object(required, properties),
+            {family: _whatsapp_argv(name) for family in OS_FAMILIES},
+            about,
+            args_rule="whatsapp-args",
+            timeout_s=60,
+        )
+        for name, required, properties, about in _WHATSAPP_ENTRIES
+    ),
 )
 
 OPERATIONS: Final[Mapping[str, Operation]] = MappingProxyType({op.name: op for op in _ENTRIES})
@@ -909,6 +996,22 @@ def _gmail_args(args: Mapping[str, Any]) -> bool:
     return True
 
 
+def _whatsapp_args(args: Mapping[str, Any]) -> bool:
+    """Rule whatsapp-args (spec/PROTOCOL.md section 10): no argument holds a control character,
+    and a date is one the calendar has."""
+    for key, value in args.items():
+        if not isinstance(value, str):
+            continue
+        if _CONTROL.search(value):
+            return False
+        if key in ("since", "before"):
+            try:
+                datetime.date.fromisoformat(value)
+            except ValueError:
+                return False
+    return True
+
+
 def _credential_ask_args(args: Mapping[str, Any]) -> bool:
     """Rule credential-ask-args (spec/PROTOCOL.md section 10): ``reason`` holds no character that
     would move, hide or blank out text where the host shows it (``asks.UNSHOWABLE``), no space at
@@ -923,7 +1026,11 @@ def _credential_ask_args(args: Mapping[str, Any]) -> bool:
 
 # The rules beyond the schema an entry's args may be held to, by the name its ``args_rule`` gives.
 ARGS_RULES: Final[Mapping[str, Callable[[Mapping[str, Any]], bool]]] = MappingProxyType(
-    {"gmail-args": _gmail_args, "credential-ask-args": _credential_ask_args}
+    {
+        "gmail-args": _gmail_args,
+        "whatsapp-args": _whatsapp_args,
+        "credential-ask-args": _credential_ask_args,
+    }
 )
 
 

@@ -9,7 +9,8 @@ import a module to look, because its own rules refuse a dynamic import, so it re
 
 The probe runs each interpreter it is given in a fresh, isolated process (``python -I``). That
 process imports, by explicit ``import`` statements, every standard-library module the runtime may
-import (``RUNTIME_IMPORTS``, ``EXEC_IMPORTS``, ``PROXY_IMPORTS`` and ``VERIFY_IMPORTS`` in
+import (``RUNTIME_IMPORTS``, ``EXEC_IMPORTS``, ``PROXY_IMPORTS``, ``VERIFY_IMPORTS`` and
+``WHATSAPP_IMPORTS`` in
 ``tools/guards/ast_lint.py``) and every submodule of those that are packages, then lists each
 attribute of each of them whose value is a module. The table keeps the union over the
 interpreters given, because a module's attributes change between Python versions.
@@ -40,6 +41,7 @@ from tools.guards.ast_lint import (  # noqa: E402
     PROXY_IMPORTS,
     RUNTIME_IMPORTS,
     VERIFY_IMPORTS,
+    WHATSAPP_IMPORTS,
 )
 
 TABLE = Path(__file__).resolve().parent / "_reexports.py"
@@ -52,7 +54,7 @@ RECORD = "REEXPORT-PROBE-RECORD:"
 
 def scanned_modules() -> tuple[str, ...]:
     """The standard-library modules the runtime may import, which the probe scans."""
-    imports = RUNTIME_IMPORTS | EXEC_IMPORTS | PROXY_IMPORTS | VERIFY_IMPORTS
+    imports = RUNTIME_IMPORTS | EXEC_IMPORTS | PROXY_IMPORTS | VERIFY_IMPORTS | WHATSAPP_IMPORTS
     return tuple(sorted(imports - NOT_STDLIB))
 
 
@@ -152,8 +154,8 @@ def render(reexports: dict[str, set[str]], submodules: set[str], interpreters: l
         *(f'    "{name}",' for name in sorted(set(interpreters))),
         ")",
         "",
-        "# The standard-library modules scanned: RUNTIME_IMPORTS, EXEC_IMPORTS, PROXY_IMPORTS and",
-        "# VERIFY_IMPORTS, less the rest.",
+        "# The standard-library modules scanned: RUNTIME_IMPORTS, EXEC_IMPORTS, PROXY_IMPORTS,",
+        "# VERIFY_IMPORTS and WHATSAPP_IMPORTS, less the rest.",
         "SCANNED: frozenset[str] = frozenset(",
         "    {",
         *(f'        "{name}",' for name in scanned_modules()),

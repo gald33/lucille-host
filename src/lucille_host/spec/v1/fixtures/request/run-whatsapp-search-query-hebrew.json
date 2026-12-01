@@ -1,0 +1,21 @@
+{
+  "description": "whatsapp.search for Hebrew words, in every chat.",
+  "valid": true,
+  "schema_valid": true,
+  "expect": {
+    "reply": {
+      "status": "done"
+    }
+  },
+  "body": {
+    "v": "lucille.exec/1",
+    "dir": "request",
+    "job_id": "00000000-0000-4000-8000-000000001510",
+    "op": "whatsapp.search",
+    "args": {
+      "root": "docs",
+      "query": "ארוחת ערב"
+    },
+    "not_after": 1767229200
+  }
+}

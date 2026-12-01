@@ -63,6 +63,9 @@ def test_catalog_entries() -> None:
         "gmail.search",
         "gmail.read",
         "credential.ask",
+        "whatsapp.chats",
+        "whatsapp.search",
+        "whatsapp.read",
     }
     with pytest.raises(TypeError):
         OPERATIONS["host.shell"] = OPERATIONS["host.describe"]  # type: ignore[index]
@@ -228,12 +231,16 @@ HASHES = {
     "gmail.search": "23ddbfe59aa0647a5700b2c50999c23934e71e0b851c6997519743ce475aeca1",
     "gmail.read": "edfd1db766b04b134996e29935f3d480eca2931aaadc7119c854ad9a7c71c556",
     "credential.ask": "dc0b914b618fcdfe780bc562de97da7188a15050597b2dee3a3244352105b108",
+    "whatsapp.chats": "e3197c212fddf299454e4ba3044157d8d514cec7697d5c9ba0b2d3f6cc7c81a5",
+    "whatsapp.search": "4407a1a189334c3877a121fd7d8f7b8a959fa61d4a1c811b8762a0a8649cf198",
+    "whatsapp.read": "d953a1a9b5ded691d92af752dd0291b390b79d765ef194ad4806ad13b14af9f7",
 }
 VERSION_BEFORE_WORDS = "06fe2f327b0916227970e377eaad94b064a7631bd7ff2696b3cef675bd607f35"
 VERSION_WITH_GITHUB_READ = "49f81c2d24e04c15a0b38268434523da60ee4cb5bbb8283c8f4f725e15711652"
 VERSION_WITH_GMAIL = "dc430cc7c08f0f36be46233c2d807ddb7ec7de07746ddb990e3247a950ca2bd0"
 VERSION_WITH_FILES_SEARCH = "fbb41771c2e57bd99a0873ac65bf852a3bff6d529efa9636ae4d5a9b330e97bc"
 VERSION_WITH_ASK = "ffda8ab1c65ac3fe446d714994d43456b40baa37f3c1d87c64a33bdc6d5d255a"
+VERSION_WITH_WHATSAPP = "fcad88bdb24d97f6922f8fe8a8c12efa3577f8e7cb98639e0d5c5c6ba395477b"
 
 
 def _with_about(op: Operation, **changes: Any) -> Operation:
@@ -242,9 +249,11 @@ def _with_about(op: Operation, **changes: Any) -> Operation:
 
 def test_copy_fields_outside_definition_hash() -> None:
     assert {name: op.definition_hash for name, op in OPERATIONS.items()} == HASHES
-    assert CATALOG_VERSION == VERSION_WITH_ASK
+    assert CATALOG_VERSION == VERSION_WITH_WHATSAPP
     assert CATALOG_VERSION == catalog_version(tuple(OPERATIONS.values()))
-    before_ask = tuple(op for op in OPERATIONS.values() if op.name != "credential.ask")
+    before_whatsapp = tuple(op for op in OPERATIONS.values() if not op.name.startswith("whatsapp."))
+    assert catalog_version(before_whatsapp) == VERSION_WITH_ASK
+    before_ask = tuple(op for op in before_whatsapp if op.name != "credential.ask")
     assert catalog_version(before_ask) == VERSION_WITH_FILES_SEARCH
     before_search = tuple(op for op in before_ask if op.name != "files.search")
     assert catalog_version(before_search) == VERSION_WITH_GMAIL
@@ -302,9 +311,15 @@ def test_catalog_copy_must_not_claim() -> None:
     assert sha.sends == (
         "Lucille gets a code that identifies the file's exact contents, not the contents."
     )
-    # host.sleep is the one diagnostic entry, and files.search the one that sends file contents.
+    # host.sleep is the one diagnostic entry. files.search sends file contents, and so do the
+    # WhatsApp entries, which read the Mac app's database file in a folder the user chose.
     assert [n for n, op in OPERATIONS.items() if op.about.diagnostic] == ["host.sleep"]
-    assert [n for n, op in OPERATIONS.items() if op.about.sends_file_content] == ["files.search"]
+    assert [n for n, op in OPERATIONS.items() if op.about.sends_file_content] == [
+        "files.search",
+        "whatsapp.chats",
+        "whatsapp.search",
+        "whatsapp.read",
+    ]
 
 
 def test_the_spec_and_the_catalog_say_the_same_words() -> None:

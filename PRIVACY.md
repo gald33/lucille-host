@@ -28,8 +28,12 @@ that this repository cannot prove.
 > how many messages matched, and the sender, recipients, subject, date, size, ids and whether it is unread
 > of up to 50 of them, and `gmail.read` returns one
 > message's headers, up to 32 KiB of its text, and its attachments' names, types and sizes, never their
-> contents. Lucille learns the names of the credentials it asks these operations to use, never their
-> values. `credential.ask` returns only whether you saved the credential it asked you for or declined:
+> contents. `whatsapp.chats` returns the names of up to 200 of your WhatsApp chats, whether each is a
+> group, when its last message came and how many are unread. `whatsapp.search` and `whatsapp.read` return
+> up to 50 and 200 messages, each one's chat, date, sender's name in a group and up to 4 KiB of its text,
+> what other people wrote you included; never a phone number, a photo, a voice note or a file. They read a
+> copy of the WhatsApp app's database in a folder you added. Lucille learns the names of the credentials
+> it asks these operations to use, never their values. `credential.ask` returns only whether you saved the credential it asked you for or declined:
 > you type it on this computer, and it is never sent to Lucille.
 > Lucille also learns the host's version, OS family, enabled operation names and folder aliases (never
 > folder paths), each run's exit code and duration, a fingerprint that changes when your local policy
@@ -43,7 +47,9 @@ that this repository cannot prove.
 > never more than 23 h 45 min) expires and the job fails. With `github.read` on, your computer also
 > connects to `api.github.com`, for each read Lucille asks for, with the token you saved for it. With a
 > `gmail.` operation on, it connects to `imap.gmail.com`, for each request to it, with the Gmail address
-> and app password you saved for it, and only reads: it changes, moves, sends and deletes no mail.
+> and app password you saved for it, and only reads: it changes, moves, sends and deletes no mail. The
+> `whatsapp.` operations connect to nothing: they copy the WhatsApp app's database and read the copy, and
+> change and send nothing.
 >
 > Lucille stores what is returned with the job. Lucille's operators, Lucille's assistant and the AI
 > provider it uses can read it. Lucille blanks it 24 hours after the job ends. That is Lucille's policy,
@@ -79,6 +85,13 @@ that this repository cannot prove.
   Google, not this program, decides whether app passwords may be used with an account, and it can stop
   allowing them. The privacy boundary and the questions about Google's policies are in
   [decisions/0003](decisions/0003-local-credentials.md), "Second use".
+- **WhatsApp.** The WhatsApp operations read the WhatsApp Mac app's own database, in the folder you
+  added for it, and nothing else: they never sign in to WhatsApp, add no linked device, and send
+  nothing. What they return goes to Lucille like any other operation's reply, so Lucille's operators,
+  assistant and AI provider can read the messages Lucille asks to read, and those messages are mostly
+  other people's words, which they did not agree to share. Turn them on only while you need them. Meta,
+  not this program, decides what WhatsApp's terms allow; this project has no ruling from Meta on reading
+  the app's database and claims none.
 - **When the claim must change.** This repository changes the claim before it ships any change of its own
   that would make one of the claim's sentences false. That Lucille amends the claim before it changes its
   own stated policy in a way that would make a sentence false is Lucille policy as of 2026-10-27; not
@@ -114,6 +127,8 @@ repository, in a release, or in what `lucille-host` prints.
   or "audited" before anyone has audited it.** As of 2026-10-27, nobody has audited this program.
 - **"Your email stays on your computer" or "Lucille never sees your email".** What a Gmail operation
   returns goes to Lucille's backend.
+- **"Your WhatsApp stays on your computer" or "approved by WhatsApp".** What a WhatsApp operation
+  returns goes to Lucille's backend, outside WhatsApp's own encryption.
 - **"Approved by Google", "exempt from Google's verification" or "no security assessment needed".**
   Signing in over IMAP with an app password uses no OAuth client, so Google's OAuth verification does
   not apply to it, but this project has no ruling from Google on its use and claims none.

@@ -11,7 +11,10 @@
     "gmail.mailboxes",
     "gmail.search",
     "gmail.read",
-    "credential.ask"
+    "credential.ask",
+    "whatsapp.chats",
+    "whatsapp.search",
+    "whatsapp.read"
   ],
   "roots": [
     "docs"

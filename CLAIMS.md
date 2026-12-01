@@ -393,6 +393,42 @@ attachments' names, types and sizes, never their contents."
   states. What the app password can read is the whole mailbox, every label; Lucille can ask for any of
   it while a `gmail.` operation is on.
 
+**C8d.** "`whatsapp.chats` returns the names of up to 200 of your WhatsApp chats, whether each is a
+group, when its last message came and how many are unread. `whatsapp.search` and `whatsapp.read` return
+up to 50 and 200 messages, each one's chat, date, sender's name in a group and up to 4 KiB of its text,
+what other people wrote you included; never a phone number, a photo, a voice note or a file. They read a
+copy of the WhatsApp app's database in a folder you added. ... The `whatsapp.` operations connect to
+nothing: they copy the WhatsApp app's database and read the copy, and change and send nothing."
+- Code: `src/lucille_host/whatsapp.py`, the child, run in the folder `root` names: it opens
+  `ChatStorage.sqlite` and its `-wal` log there with `O_NOFOLLOW` (a link, or anything but a regular
+  file, is exit 2), copies both from those descriptors into a private temporary folder, copies again
+  while either changed during the copy (exit 5 after three), opens the copy with `PRAGMA query_only`,
+  selects chats by `ZPARTNERNAME` and messages by `ZTEXT` only (no `ZCONTACTJID`, `ZFROMJID`,
+  `ZTOJID` or `ZMEMBERJID` is ever selected into a document), reads text only of a text or link
+  message, and removes the copy before it exits. Every string is redacted alone and cut (4 KiB for a
+  message's text, 256 bytes for a name), and the document fit to 60 KiB as rule `stream-size`
+  measures it. The catalog entries (`src/lucille_host/ops/__init__.py`, `_WHATSAPP_ENTRIES`) run it
+  with no network and no environment beyond the child's default; the AST lint keeps the module to the
+  runtime's allowlist plus `sqlite3` (`WHATSAPP_IMPORTS`). The request schema's `args.whatsapp.*`.
+- Tests: `tests/test_whatsapp.py` (`test_chats_lists_conversations_newest_first_without_status`,
+  `test_search_finds_text_in_every_chat_newest_first`,
+  `test_read_gives_the_latest_messages_oldest_first_and_pages_back`,
+  `test_no_reply_carries_a_whatsapp_id_or_phone_number`, `test_messages_still_in_the_log_are_read`,
+  `test_the_apps_files_are_left_exactly_as_they_were`,
+  `test_the_private_copy_is_removed_after_every_reply`,
+  `test_a_database_that_keeps_changing_is_copied_again_then_refused`,
+  `test_a_link_or_a_folder_in_the_databases_place_is_refused`, `test_a_link_in_the_logs_place_is_refused`,
+  `test_a_database_in_another_form_is_exit_3`,
+  `test_a_private_key_in_a_message_is_redacted_within_that_message`,
+  `test_long_text_is_cut_and_the_document_fits_the_stream`).
+- Note: the database's form is WhatsApp's, undocumented, and read here from a stand-in built in the
+  tests, not from a real Mac. A release of the app that renames a table or column makes these operations
+  exit 3 until a release of this program reads the new form; one that keeps the names but changes what a
+  column means is not caught. A chat's name, and a group sender's, is what the app shows, which for an
+  unsaved contact may be a phone number the app wrote as a name. What other people wrote can be aimed at
+  Lucille's assistant (THREAT_MODEL.md). Whether macOS asks before Capsule reads the app's container,
+  and in whose name, is not yet tested on a Mac.
+
 **C8c.** "`credential.ask` returns only whether you saved the credential it asked you for or declined:
 you type it on this computer, and it is never sent to Lucille."
 - Code: `src/lucille_host/asks.py`, the child, which writes `{"answer": "saved"}` or `{"answer":

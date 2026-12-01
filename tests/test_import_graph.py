@@ -60,6 +60,7 @@ RUNTIME_MODULES = (
     "lucille_host.state",
     "lucille_host.store",
     "lucille_host.verify",
+    "lucille_host.whatsapp",
 )
 SERVER_PACKAGES = ("fastapi", "uvicorn")
 MARKER = "LOADED-MODULES:"

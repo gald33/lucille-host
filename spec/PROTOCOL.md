@@ -501,6 +501,9 @@ change ([§21](#21-versioning)).
 | `gmail.search` | `{credential, mailbox, query, from, to, subject, since, before, unseen, limit}` | The newest messages of one mailbox that match every criterion given; only `credential` is required. `mailbox` (`INBOX` when not given), `from`, `to` and `subject` are 1 to 128 characters, `query` (Gmail's own search syntax) 1 to 256, each of any character but U+0000; `since` and `before` are dates, `YYYY-MM-DD`; `unseen` is a boolean; `limit` is an integer from 1 to 50 (20 when not given). Its reply carries each message's headers and Gmail's message id, never its body. |
 | `gmail.read` | `{credential, id}` | One message, by `id`, Gmail's message id (`X-GM-MSGID`): 1 to 20 digits, no leading zero, as `gmail.search` gives it. Both are required. Its reply carries the message's headers, at most 32 KiB of its text, and its attachments' names, types and sizes, never their contents. |
 | `credential.ask` | `{service, name, reason}` | Asks the user to save a credential on the computer, which the user types there, into the host's own prompt; the request carries no value, and Lucille never receives one. `service` is `github` or `gmail`, a service the host has a template for; `name` is a credential's name, as `github.read`'s `credential`; `reason`, optional, is Lucille's own words, 1 to 300 characters of any character but U+0000, which the host shows apart, under "Lucille says:". `service` and `name` are required. There is no `hosts`: the host binds the credential to its service template's hosts alone (`api.github.com`, `imap.gmail.com`). Its reply carries only whether the user saved it or declined. |
+| `whatsapp.chats` | `{root, query, limit}` | The chats in the WhatsApp Mac app's database, newest first; only `root` is required. `root` is a folder alias whose folder holds the app's `ChatStorage.sqlite` (the app's shared container, `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared` on a Mac, which the user adds as any folder). `query` is 1 to 128 characters of any character but U+0000, matched within a chat's name, ignoring ASCII case; `limit` is an integer from 1 to 200 (50 when not given). The host reads a private copy of the database and its log, never the app's files and never WhatsApp's servers. Its reply carries each chat's id, name, kind, last message's date and unread count, never a phone number or WhatsApp id. |
+| `whatsapp.search` | `{root, query, chat, since, before, limit}` | The newest messages whose text contains `query`, in every chat or in `chat`; `root` and `query` are required. `query` is 1 to 256 characters of any character but U+0000, taken literally, ignoring ASCII case; `chat` is a chat's id as `whatsapp.chats` gives it, an integer from 1 to 2^31 − 1; `since` and `before` are dates, `YYYY-MM-DD`, UTC; `limit` is an integer from 1 to 50 (20 when not given). Its reply carries each message's chat, date, sender's name in a group, and its text, cut at 4 KiB. |
+| `whatsapp.read` | `{root, chat, before_id, limit}` | The latest messages of one chat, oldest first; `root` and `chat` are required. `before_id`, a message's id in that chat, asks for the messages before it (the next page back); `limit` is an integer from 1 to 200 (50 when not given). Its reply carries the chat and each message as `whatsapp.search`'s, and whether older messages remain. |
 
 - **`github.read`'s paths.** `path` is `/user`, `/user/repos`, `/search/issues`, or, under
   `/repos/{owner}/{repo}`, the repository itself, `/issues`, `/issues/{number}`, `/issues/{number}/comments`,
@@ -544,6 +547,9 @@ change ([§21](#21-versioning)).
 - **Rule gmail-args.** Beyond the schema, the host refuses a Gmail operation `bad_args` when any of its
   arguments holds a control character (U+0000 to U+001F, or U+007F), when `since` or `before` is a date
   that does not exist (`2026-02-31`), or when `id` is above 2^64 − 1 (18446744073709551615).
+- **Rule whatsapp-args.** Beyond the schema, the host refuses a WhatsApp operation `bad_args` when any of
+  its arguments holds a control character (U+0000 to U+001F, or U+007F), or when `since` or `before` is a
+  date that does not exist.
 - A **folder alias** (`root`) is a name the host's local policy maps to a folder: 1 to 32 characters matching
   `^[a-z][a-z0-9_-]{0,31}$`. A request never carries a folder's path.
 - An argument that breaks its operation's schema (an extra key, a missing key, a wrong type, a value out of
@@ -704,6 +710,51 @@ text all the same. Header values
     host sent something Gmail could not parse).
   - 7: Gmail answered `NO` to `LOGIN` (a wrong or revoked app password, or IMAP closed to the account), or
     did within the last 15 minutes, in which case the host did not try again.
+  - 1: as for `github.read`, the interpreter could not start the host's module.
+
+  None of these is a refusal: the reply is `done`.
+
+**The WhatsApp operations.** Each child runs in the folder `root` names and reads only
+`ChatStorage.sqlite` there, and its write-ahead log `ChatStorage.sqlite-wal` when there is one, each
+opened without following a link. It copies both into a private temporary folder, copies again when
+either changed while it copied (at most three times), opens the copy with `PRAGMA query_only`, and
+removes the copy before it exits. It never writes the app's files, never contacts WhatsApp and never
+sends a message. Its output is capped as any child's is. On success, `stdout` is one JSON object,
+written once, at the end, and `stderr` is empty. On failure, `stdout` is empty and `stderr` is one
+fixed line of the host's own, never text the database holds.
+
+- `whatsapp.chats`: `{"total", "chats": [{"id", "name", "kind", "last_message_at", "unread",
+  "archived"}], "truncated"}`, newest first, WhatsApp's status updates left out. `id` is the chat's
+  row number in the database, the id the other operations take; `kind` is `direct`, `group` or `other`;
+  `last_message_at` is RFC 3339, UTC, or null; `unread` and `archived` are left out when the database
+  has no such column. `total` counts every chat that matched; `truncated` is true when `chats` holds
+  fewer than `total`.
+- `whatsapp.search`: `{"total", "messages": [{"id", "chat", "chat_name", "date", "from_me", "sender",
+  "kind", "text", "text_truncated"}], "truncated"}`, newest first. `sender` is in a group's message
+  not sent by the user alone: the name WhatsApp shows for the member, or null. `kind` is `text`,
+  `link`, `image`, `video`, `voice`, `contact`, `location`, `document`, `sticker` or `other`; only a
+  `text` or `link` message carries `text`, cut at 4 KiB of UTF-8 (`text_truncated`). A caption, a file
+  name and the contents of any media are never read.
+- `whatsapp.read`: `{"chat": {"id", "name", "kind"}, "more_before", "messages": [...], "truncated"}`,
+  the messages as `whatsapp.search`'s without `chat` and `chat_name`, oldest first. `more_before` is
+  true when older messages of the chat were not returned.
+- No phone number and no WhatsApp id (`...@s.whatsapp.net`, `...@g.us`) is ever in a document. A chat's
+  name and a sender's are what the app shows, which for an unsaved contact may be a phone number the
+  app wrote as a name.
+- Every string has the host's own redaction applied to it alone (§13): a private-key block that does
+  not end in a message's text takes the rest of that text, with `text_truncated`. Names are cut at 256
+  bytes.
+- Every document fits: its stdout's `stream-size` ([§13](#13-strings-numbers-sizes-and-output)) is at
+  most 60 KiB. Past that, the child leaves out the oldest messages, or the last chats, and sets
+  `truncated` (and a read's `more_before`).
+- The exit code says how it went:
+  - 0: done.
+  - 2: there is no `ChatStorage.sqlite` in the folder, or it, or its log, is a link or not a file.
+  - 3: the database is not in a form this release reads (a table or column it reads is missing, or it
+    is not SQLite), or `whatsapp.read` named a chat, or a `before_id`, that is not there.
+  - 5: the database or its log is larger than 4 GiB, or the app kept writing them while they were copied;
+    nothing was returned.
+  - 6: anything unexpected in the host's own code.
   - 1: as for `github.read`, the interpreter could not start the host's module.
 
   None of these is a refusal: the reply is `done`.
