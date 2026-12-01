@@ -28,7 +28,7 @@ database: one SQLite file, `ChatStorage.sqlite`, in the app's shared container,
   state folder (`whatsapp-copy`, never `/tmp`), and copies again while either changed during the
   copy. A child killed on its timeout or by `kill` never reaches its own clean-up, so the host empties
   that folder once each such child has ended (the catalog entry's `scratch`, `jobs._clear_scratch`),
-  and the next child empties it too before it copies (Reed's review of #141 reproduced a 199 MB copy
+  and the next child empties it too before it copies (the review of #141 reproduced a 199 MB copy
   left in `/tmp` after a SIGKILL). A copy of the database file alone would miss what is still in the log, and a copy taken while
   the app writes can be torn. It opens the copy, never the app's file, with `PRAGMA query_only`, and
   removes it before it exits. It does not copy `-shm`: SQLite builds it again from the log, and a

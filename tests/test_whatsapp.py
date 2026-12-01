@@ -262,7 +262,7 @@ def test_the_private_copy_is_removed_after_every_reply(folder: Path, tmp_path: P
 def test_what_a_killed_child_left_is_removed_when_the_next_one_starts(
     folder: Path, tmp_path: Path
 ) -> None:
-    """A child killed on its timeout or by `kill` never reaches its own clean-up (Reed, #141):
+    """A child killed on its timeout or by `kill` never reaches its own clean-up (review of #141):
     the next child removes what it left, whatever the host did."""
     old = _state(tmp_path) / whatsapp.SCRATCH / "tmpkilled"
     old.mkdir(parents=True)
@@ -524,7 +524,7 @@ def test_the_child_exits_with_its_line_and_nothing_on_standard_output(tmp_path: 
 
 def test_a_search_never_matches_what_it_would_not_show(folder: Path, tmp_path: Path) -> None:
     """A photo's caption matched would tell Lucille what it says through the match alone, so a
-    search looks only in the kinds whose text it returns (Reed, #141)."""
+    search looks only in the kinds whose text it returns (review of #141)."""
     doc = _doc(_run(tmp_path, "whatsapp.search", query="photo caption"))
     assert (doc["total"], doc["messages"]) == (0, [])
 
@@ -554,8 +554,8 @@ def test_paging_back_reaches_every_message_of_a_chat_undated_ones_included(
 def test_the_host_empties_the_copy_folder_after_a_child_it_killed(
     folder: Path, tmp_path: Path, make_context: Any, state_dir: Path
 ) -> None:
-    """The child is killed on its timeout before its own clean-up can run (Reed, #141, reproduced
-    with SIGKILL); whatever it copied is gone once the host's execute returns."""
+    """The child is killed on its timeout before its own clean-up can run (review of #141,
+    reproduced with SIGKILL); whatever it copied is gone once the host's execute returns."""
     from lucille_host.jobs import Job, Ready, check, execute
 
     ctx = make_context(enabled=["whatsapp.chats"], roots={"chats": folder})
@@ -578,8 +578,8 @@ def test_run_empties_a_copy_a_host_that_stopped_abruptly_left(
     folder: Path, tmp_path: Path, state_dir: Path
 ) -> None:
     """The host and its child both died (power lost, or both SIGKILLed): neither emptied the copy
-    folder. `run` empties it once it holds the run lock, when no child can be running (Reed,
-    #141)."""
+    folder. `run` empties it once it holds the run lock, when no child can be running (review
+    of #141)."""
     from lucille_host import loop
 
     left = state_dir / whatsapp.SCRATCH / "tmpstopped"
