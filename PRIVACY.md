@@ -31,8 +31,9 @@ that this repository cannot prove.
 > contents. `whatsapp.chats` returns the names of up to 200 of your WhatsApp chats, whether each is a
 > group, when its last message came and how many are unread. `whatsapp.search` and `whatsapp.read` return
 > up to 50 and 200 messages, each one's chat, date, sender's name in a group and up to 4 KiB of its text,
-> what other people wrote you included; never a phone number, a photo, a voice note or a file. They read a
-> copy of the WhatsApp app's database in a folder you added. Lucille learns the names of the credentials
+> what other people wrote you included; never the number or WhatsApp id behind a chat or a sender (a name
+> or a message may still hold a number), and never a photo, a voice note or a file. They read a copy of
+> the WhatsApp app's database in a folder you added. Lucille learns the names of the credentials
 > it asks these operations to use, never their values. `credential.ask` returns only whether you saved the credential it asked you for or declined:
 > you type it on this computer, and it is never sent to Lucille.
 > Lucille also learns the host's version, OS family, enabled operation names and folder aliases (never

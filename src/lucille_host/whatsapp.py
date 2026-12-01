@@ -10,7 +10,8 @@ sends, and never writes the app's files. What it can read is what the Mac app ha
 Where the database is, is the user's choice, not the catalog's: the folder is a root the user added
 like any other (``roots add``; the app's folder picker), and every operation takes it as ``root``.
 The catalog runs the child in that folder (it walks the root: no ``path``) as ``<the host's
-interpreter> -I -B -W ignore -X utf8 -m lucille_host.whatsapp -- <operation> <args as JSON>``. No
+interpreter> -I -B -W ignore -X utf8 -m lucille_host.whatsapp --state <state folder> --
+<operation> <args as JSON>``. No
 folder of the user's is named by this release, and no permission beyond the folder's is asked for:
 decisions/0002 rules out Full Disk Access, and this child needs none.
 
@@ -24,15 +25,18 @@ and nothing the database holds:
    when there is one, with ``O_NOFOLLOW``: a link is refused, and so is anything that is not a
    regular file (exit 2 when there is no database, or it is not a file). Past :data:`SIZE_CAP` it
    exits 5.
-2. It copies both, from the descriptors it opened, into a private temporary folder (mode 0700),
-   and compares each file's size and modification time before and after. The app writes the log
-   as it runs, and a copy taken while it wrote may be torn, so a copy that changed is taken again,
-   at most :data:`COPY_TRIES` times (exit 5 after that). The shared-memory index (``-shm``) is not
-   copied: SQLite builds it again from the log.
+2. It copies both, from the descriptors it opened, into a new folder of :data:`SCRATCH` in the
+   host's own state folder (``--state``; owner-only, never ``/tmp``), after removing whatever an
+   earlier child left there, and compares each file's size and modification time before and
+   after. The app writes the log as it runs, and a copy taken while it wrote may be torn, so a
+   copy that changed is taken again, at most :data:`COPY_TRIES` times (exit 5 after that). The
+   shared-memory index (``-shm``) is not copied: SQLite builds it again from the log.
 3. It opens the copy, which is its own, with ``PRAGMA query_only``: no statement can write, and
    only the copy could be written. Opening a database whose log is present lets SQLite fold the log
    into the copy as it would its own; nothing of that reaches the app's files. The copy is removed
-   before the child exits, whatever happened.
+   before the child exits; and since a child killed on its timeout or by ``kill`` never gets there,
+   the host empties :data:`SCRATCH` once the child has ended, however it ended (the catalog entry's
+   ``scratch``, ``jobs._clear_scratch``).
 4. It checks that the tables and columns it reads are there (:data:`NEEDED`); a database in a
    form this release does not read is exit 3, and so is a chat ``whatsapp.read`` names that is not
    there. WhatsApp changes its database without notice; a release that reads a new form is a new
@@ -44,7 +48,8 @@ and nothing the database holds:
    Descriptors 1 and 2 point at the null device from its start, and it ends with ``os._exit``.
 
 What Lucille gets: chats by name and number (the database's own row number), never the phone
-number or WhatsApp id behind a chat or a sender; messages' dates, whether you sent them, the name
+number or WhatsApp id behind a chat or a sender (no such column is selected; a name the app shows,
+or a message's text, may still hold a number); messages' dates, whether you sent them, the name
 WhatsApp shows for a group's sender, and their text, cut to :data:`TEXT_CAP`. Media, documents and
 voice notes are never read: a message of that kind comes with its kind and no content.
 """
@@ -60,7 +65,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, NoReturn
 
@@ -78,6 +83,9 @@ __all__ = [
 ]
 
 OPERATIONS: Final = ("whatsapp.chats", "whatsapp.search", "whatsapp.read")
+# The folder of the host's state folder the copy goes in (ops.WHATSAPP_SCRATCH, the same name): the
+# host's own, owner-only, never /tmp, and emptied by the host after each child.
+SCRATCH: Final = "whatsapp-copy"
 DATABASE: Final = "ChatStorage.sqlite"
 WAL_SUFFIX: Final = "-wal"
 
@@ -114,6 +122,8 @@ OPTIONAL: Final = {
     "ZWAMESSAGE": ("ZMESSAGETYPE", "ZGROUPMEMBER", "ZPUSHNAME"),
     "ZWAGROUPMEMBER": ("Z_PK", "ZCONTACTNAME"),
 }
+# A message's date as the listings order by it: one with no date sorts as the oldest.
+_WHEN: Final = "coalesce(m.ZMESSAGEDATE, -1e300)"
 # A chat that is not a conversation: WhatsApp's status updates.
 STATUS_JID: Final = "status@broadcast"
 # ZSESSIONTYPE: 1 is a group; 0 a person; anything else is said as "other".
@@ -130,6 +140,8 @@ _MESSAGE_KINDS: Final = {
     8: "document",
     15: "sticker",
 }
+# The kinds whose text is read, and the only ones a search matches.
+TEXT_KINDS: Final = (0, 7)
 
 OK: Final = 0
 ABSENT: Final = 2
@@ -170,14 +182,14 @@ class Reply:
 # --- arguments --------------------------------------------------------------------------------
 
 
-def _arguments(argv: Sequence[str]) -> tuple[str, dict[str, Any]]:
-    """(operation, args), by position. Anything else is internal."""
-    if len(argv) != 3 or argv[0] != "--":
+def _arguments(argv: Sequence[str]) -> tuple[str, str, dict[str, Any]]:
+    """(state folder, operation, args), by position. Anything else is internal."""
+    if len(argv) != 5 or argv[0] != "--state" or argv[2] != "--":
         raise _Stop(INTERNAL, "internal")
-    operation, text = argv[1], argv[2]
+    state, operation, text = argv[1], argv[3], argv[4]
     from lucille_host import ops
 
-    if operation not in OPERATIONS or nesting.json_deeper(text):
+    if not os.path.isabs(state) or operation not in OPERATIONS or nesting.json_deeper(text):
         raise _Stop(INTERNAL, "internal")
     try:
         args = json.loads(text)
@@ -185,7 +197,7 @@ def _arguments(argv: Sequence[str]) -> tuple[str, dict[str, Any]]:
         raise _Stop(INTERNAL, "internal") from None
     if not ops.args_valid(ops.OPERATIONS[operation], args):
         raise _Stop(INTERNAL, "internal")
-    return operation, args
+    return state, operation, args
 
 
 # --- the snapshot -----------------------------------------------------------------------------
@@ -389,7 +401,7 @@ def _message(row: Sequence[Any], *, with_chat: bool) -> dict[str, Any]:
     message["kind"] = kind_name
     # The text is read for a text message only: of any other kind, it may be a caption, a file
     # name or a link's preview, and the kind says enough.
-    if kind_name in ("text", "link") and isinstance(text, str):
+    if kind in TEXT_KINDS and isinstance(text, str):
         message["text"] = text
     return message
 
@@ -398,6 +410,10 @@ def _search(db: sqlite3.Connection, form: _Form, args: Mapping[str, Any]) -> dic
     columns, source = _message_select(form)
     where = ["m.ZTEXT LIKE ? ESCAPE '\\'", "(c.ZCONTACTJID IS NULL OR c.ZCONTACTJID <> ?)"]
     params: list[Any] = [_like(args["query"]), STATUS_JID]
+    if "ZMESSAGETYPE" in form.messages:
+        # Only the kinds whose text is returned: a photo's caption that matched would say what it
+        # holds through the match alone.
+        where.append(f"m.ZMESSAGETYPE IN ({', '.join(str(k) for k in TEXT_KINDS)})")
     if "chat" in args:
         where.append("m.ZCHATSESSION = ?")
         params.append(args["chat"])
@@ -415,7 +431,7 @@ def _search(db: sqlite3.Connection, form: _Form, args: Mapping[str, Any]) -> dic
     ).fetchone()
     rows = db.execute(
         f"SELECT {columns} FROM {source} WHERE {condition} "
-        "ORDER BY m.ZMESSAGEDATE DESC, m.Z_PK DESC LIMIT ?",
+        f"ORDER BY {_WHEN} DESC, m.Z_PK DESC LIMIT ?",
         [*params, args.get("limit", SEARCH_DEFAULT)],
     ).fetchall()
     messages = [_message(row, with_chat=True) for row in rows]
@@ -435,17 +451,19 @@ def _read(db: sqlite3.Connection, form: _Form, args: Mapping[str, Any]) -> dict[
     params: list[Any] = [args["chat"]]
     if "before_id" in args:
         mark = db.execute(
-            "SELECT ZMESSAGEDATE FROM ZWAMESSAGE WHERE Z_PK = ? AND ZCHATSESSION = ?",
+            f"SELECT {_WHEN} FROM ZWAMESSAGE m WHERE m.Z_PK = ? AND m.ZCHATSESSION = ?",
             (args["before_id"], args["chat"]),
         ).fetchone()
         if mark is None:
             raise _Stop(REFUSED, "message")
-        where.append("(m.ZMESSAGEDATE < ? OR (m.ZMESSAGEDATE IS ? AND m.Z_PK < ?))")
+        # The same order as the listing's, a message with no date the oldest, so every message of
+        # the chat is reached by paging back, whatever its date.
+        where.append(f"({_WHEN} < ? OR ({_WHEN} = ? AND m.Z_PK < ?))")
         params.extend([mark[0], mark[0], args["before_id"]])
     limit = args.get("limit", READ_DEFAULT)
     rows = db.execute(
         f"SELECT {columns} FROM {source} WHERE {' AND '.join(where)} "
-        "ORDER BY m.ZMESSAGEDATE DESC, m.Z_PK DESC LIMIT ?",
+        f"ORDER BY {_WHEN} DESC, m.Z_PK DESC LIMIT ?",
         [*params, limit + 1],
     ).fetchall()
     more = len(rows) > limit
@@ -520,8 +538,9 @@ def _encoded(value: Any) -> str:
 def _fit(document: dict[str, Any], *, oldest_first: bool) -> str:
     """The document as JSON whose stream size is at most :data:`DOCUMENT_CAP`: past it, messages
     or chats are dropped, the oldest first, and ``truncated`` is set (a read's ``more_before`` too,
-    since older messages are then left out). One item at its limits takes
-    at most 23 KiB of the stream, so a document always fits once it holds one."""
+    since older messages are then left out). One item at its limits
+    takes at most 32,465 bytes of the stream (measured: a 4 KiB text and two 256-byte names of
+    U+0001, the costliest character), so a document always fits once it holds one."""
     out = _encoded(document)
     key = "messages" if "messages" in document else "chats"
     while _stream_size(out) > DOCUMENT_CAP:
@@ -547,13 +566,32 @@ def bounded(document: dict[str, Any], operation: str) -> bytes:
 # --- the child --------------------------------------------------------------------------------
 
 
-def main(argv: Sequence[str], *, temporary: Callable[[], str] | None = None) -> Reply:
-    """What the child writes for ``argv``, reading the database in the working folder; where its
-    private copy goes can be given (tests)."""
+def copy_folder(state: str) -> str:
+    """A new private folder for the copy, in :data:`SCRATCH` of the host's state folder, emptied of
+    whatever an earlier child left there first: one killed on its timeout or by ``kill`` never
+    reached its own ``finally``. The host empties the folder too once each child ends
+    (``jobs._clear_scratch``); this is for a host that itself stopped before it could. The host runs
+    one request at a time, so nothing else is using it. A link in its place is refused."""
+    base = os.path.join(state, SCRATCH)
+    try:
+        info = os.lstat(base)
+    except FileNotFoundError:
+        info = None
+    if info is not None:
+        if not stat.S_ISDIR(info.st_mode):
+            raise _Stop(INTERNAL, "internal")
+        shutil.rmtree(base)
+    os.mkdir(base, 0o700)
+    return tempfile.mkdtemp(dir=base)
+
+
+def main(argv: Sequence[str]) -> Reply:
+    """What the child writes for ``argv``, reading the database in the working folder and copying
+    it into the host's state folder."""
     folder: str | None = None
     try:
-        operation, args = _arguments(argv)
-        folder = (temporary or _temporary)()
+        state, operation, args = _arguments(argv)
+        folder = copy_folder(state)
         document = _operate(snapshot(folder), operation, args)
         return Reply(OK, bounded(document, operation), b"")
     except _Stop as stop:
@@ -561,10 +599,6 @@ def main(argv: Sequence[str], *, temporary: Callable[[], str] | None = None) -> 
     finally:
         if folder is not None:
             shutil.rmtree(folder, ignore_errors=True)
-
-
-def _temporary() -> str:
-    return tempfile.mkdtemp(prefix="lucille-host-whatsapp-")
 
 
 def run() -> NoReturn:

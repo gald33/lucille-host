@@ -501,8 +501,8 @@ change ([§21](#21-versioning)).
 | `gmail.search` | `{credential, mailbox, query, from, to, subject, since, before, unseen, limit}` | The newest messages of one mailbox that match every criterion given; only `credential` is required. `mailbox` (`INBOX` when not given), `from`, `to` and `subject` are 1 to 128 characters, `query` (Gmail's own search syntax) 1 to 256, each of any character but U+0000; `since` and `before` are dates, `YYYY-MM-DD`; `unseen` is a boolean; `limit` is an integer from 1 to 50 (20 when not given). Its reply carries each message's headers and Gmail's message id, never its body. |
 | `gmail.read` | `{credential, id}` | One message, by `id`, Gmail's message id (`X-GM-MSGID`): 1 to 20 digits, no leading zero, as `gmail.search` gives it. Both are required. Its reply carries the message's headers, at most 32 KiB of its text, and its attachments' names, types and sizes, never their contents. |
 | `credential.ask` | `{service, name, reason}` | Asks the user to save a credential on the computer, which the user types there, into the host's own prompt; the request carries no value, and Lucille never receives one. `service` is `github` or `gmail`, a service the host has a template for; `name` is a credential's name, as `github.read`'s `credential`; `reason`, optional, is Lucille's own words, 1 to 300 characters of any character but U+0000, which the host shows apart, under "Lucille says:". `service` and `name` are required. There is no `hosts`: the host binds the credential to its service template's hosts alone (`api.github.com`, `imap.gmail.com`). Its reply carries only whether the user saved it or declined. |
-| `whatsapp.chats` | `{root, query, limit}` | The chats in the WhatsApp Mac app's database, newest first; only `root` is required. `root` is a folder alias whose folder holds the app's `ChatStorage.sqlite` (the app's shared container, `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared` on a Mac, which the user adds as any folder). `query` is 1 to 128 characters of any character but U+0000, matched within a chat's name, ignoring ASCII case; `limit` is an integer from 1 to 200 (50 when not given). The host reads a private copy of the database and its log, never the app's files and never WhatsApp's servers. Its reply carries each chat's id, name, kind, last message's date and unread count, never a phone number or WhatsApp id. |
-| `whatsapp.search` | `{root, query, chat, since, before, limit}` | The newest messages whose text contains `query`, in every chat or in `chat`; `root` and `query` are required. `query` is 1 to 256 characters of any character but U+0000, taken literally, ignoring ASCII case; `chat` is a chat's id as `whatsapp.chats` gives it, an integer from 1 to 2^31 − 1; `since` and `before` are dates, `YYYY-MM-DD`, UTC; `limit` is an integer from 1 to 50 (20 when not given). Its reply carries each message's chat, date, sender's name in a group, and its text, cut at 4 KiB. |
+| `whatsapp.chats` | `{root, query, limit}` | The chats in the WhatsApp Mac app's database, newest first; only `root` is required. `root` is a folder alias whose folder holds the app's `ChatStorage.sqlite` (the app's shared container, `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared` on a Mac, which the user adds as any folder). `query` is 1 to 128 characters of any character but U+0000, matched within a chat's name, ignoring ASCII case; `limit` is an integer from 1 to 200 (50 when not given). The host reads a private copy of the database and its log, never the app's files and never WhatsApp's servers. Its reply carries each chat's id, name, kind, last message's date and unread count, never the phone number or WhatsApp id behind a chat (a name may still hold a number). |
+| `whatsapp.search` | `{root, query, chat, since, before, limit}` | The newest text and link messages whose text contains `query` (a caption is never searched), in every chat or in `chat`; `root` and `query` are required. `query` is 1 to 256 characters of any character but U+0000, taken literally, ignoring ASCII case; `chat` is a chat's id as `whatsapp.chats` gives it, an integer from 1 to 2^31 − 1; `since` and `before` are dates, `YYYY-MM-DD`, UTC; `limit` is an integer from 1 to 50 (20 when not given). Its reply carries each message's chat, date, sender's name in a group, and its text, cut at 4 KiB. |
 | `whatsapp.read` | `{root, chat, before_id, limit}` | The latest messages of one chat, oldest first; `root` and `chat` are required. `before_id`, a message's id in that chat, asks for the messages before it (the next page back); `limit` is an integer from 1 to 200 (50 when not given). Its reply carries the chat and each message as `whatsapp.search`'s, and whether older messages remain. |
 
 - **`github.read`'s paths.** `path` is `/user`, `/user/repos`, `/search/issues`, or, under
@@ -716,9 +716,11 @@ text all the same. Header values
 
 **The WhatsApp operations.** Each child runs in the folder `root` names and reads only
 `ChatStorage.sqlite` there, and its write-ahead log `ChatStorage.sqlite-wal` when there is one, each
-opened without following a link. It copies both into a private temporary folder, copies again when
-either changed while it copied (at most three times), opens the copy with `PRAGMA query_only`, and
-removes the copy before it exits. It never writes the app's files, never contacts WhatsApp and never
+opened without following a link. It copies both into a new folder of `whatsapp-copy` in the host's
+own state folder, after removing whatever an earlier child left there; copies again when either
+changed while it copied (at most three times); opens the copy with `PRAGMA query_only`; and removes
+the copy before it exits. The host also empties `whatsapp-copy` once the child has ended, however it
+ended, since a child killed on its timeout or by `kill` cannot. It never writes the app's files, never contacts WhatsApp and never
 sends a message. Its output is capped as any child's is. On success, `stdout` is one JSON object,
 written once, at the end, and `stderr` is empty. On failure, `stdout` is empty and `stderr` is one
 fixed line of the host's own, never text the database holds.
@@ -736,11 +738,13 @@ fixed line of the host's own, never text the database holds.
   `text` or `link` message carries `text`, cut at 4 KiB of UTF-8 (`text_truncated`). A caption, a file
   name and the contents of any media are never read.
 - `whatsapp.read`: `{"chat": {"id", "name", "kind"}, "more_before", "messages": [...], "truncated"}`,
-  the messages as `whatsapp.search`'s without `chat` and `chat_name`, oldest first. `more_before` is
-  true when older messages of the chat were not returned.
-- No phone number and no WhatsApp id (`...@s.whatsapp.net`, `...@g.us`) is ever in a document. A chat's
-  name and a sender's are what the app shows, which for an unsaved contact may be a phone number the
-  app wrote as a name.
+  the messages as `whatsapp.search`'s without `chat` and `chat_name`, oldest first, a message with no
+  date the oldest. `more_before` is true when older messages of the chat were not returned; paging back
+  with `before_id` reaches every message of the chat, undated ones included.
+- No phone number or WhatsApp id behind a chat or a sender (`...@s.whatsapp.net`, `...@g.us`) is ever
+  in a document: no such column is selected. A chat's name and a sender's are what the app shows, which
+  for an unsaved contact may be a phone number the app wrote as a name, and a message's text may hold
+  one.
 - Every string has the host's own redaction applied to it alone (§13): a private-key block that does
   not end in a message's text takes the rest of that text, with `text_truncated`. Names are cut at 256
   bytes.

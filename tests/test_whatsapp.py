@@ -8,6 +8,7 @@ real WhatsApp database.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -26,6 +27,7 @@ from lucille_host import _output, envelope, ops, whatsapp
 ALICE_JID = "15550000001@s.whatsapp.net"
 GROUP_JID = "120363000000000001@g.us"
 MEMBER_JID = "15550000002@s.whatsapp.net"
+JOB_ID = "00000000-0000-4000-8000-000000000141"
 SECRET_BLOCK = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"
 
 
@@ -97,19 +99,20 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     db.close()
 
 
-def _copies(tmp_path: Path) -> Any:
-    def make() -> str:
-        made = tmp_path / f"copy-{len(list(tmp_path.glob('copy-*')))}"
-        made.mkdir(mode=0o700)
-        return str(made)
-
-    return make
+def _state(tmp_path: Path) -> Path:
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700, exist_ok=True)
+    return state
 
 
 def _run(tmp_path: Path, operation: str, **args: Any) -> whatsapp.Reply:
-    return whatsapp.main(
-        ["--", operation, json.dumps({"root": "chats", **args})], temporary=_copies(tmp_path)
-    )
+    argv = ["--state", str(_state(tmp_path)), "--", operation]
+    return whatsapp.main([*argv, json.dumps({"root": "chats", **args})])
+
+
+def _left_in(tmp_path: Path) -> list[Path]:
+    """What the copy folder holds once a child has ended."""
+    return sorted((_state(tmp_path) / whatsapp.SCRATCH).rglob("*"))
 
 
 def _doc(reply: whatsapp.Reply) -> dict[str, Any]:
@@ -247,8 +250,38 @@ def test_the_apps_files_are_left_exactly_as_they_were(folder: Path, tmp_path: Pa
 
 def test_the_private_copy_is_removed_after_every_reply(folder: Path, tmp_path: Path) -> None:
     _doc(_run(tmp_path, "whatsapp.chats"))
+    assert _left_in(tmp_path) == []
     _run(tmp_path, "whatsapp.read", chat=99)
-    assert [p for p in tmp_path.glob("copy-*")] == []
+    assert _left_in(tmp_path) == []
+    # It is the host's own folder, never /tmp, and closed to everyone else.
+    assert ((_state(tmp_path) / whatsapp.SCRATCH).stat().st_mode & 0o777) == 0o700
+    assert whatsapp.SCRATCH == ops.WHATSAPP_SCRATCH
+    assert all(ops.OPERATIONS[n].scratch == whatsapp.SCRATCH for n in whatsapp.OPERATIONS)
+
+
+def test_what_a_killed_child_left_is_removed_when_the_next_one_starts(
+    folder: Path, tmp_path: Path
+) -> None:
+    """A child killed on its timeout or by `kill` never reaches its own clean-up (Reed, #141):
+    the next child removes what it left, whatever the host did."""
+    old = _state(tmp_path) / whatsapp.SCRATCH / "tmpkilled"
+    old.mkdir(parents=True)
+    (old / "c.sqlite").write_bytes(b"a copy of every message")
+    (old / "c.sqlite-wal").write_bytes(b"and its log")
+    _doc(_run(tmp_path, "whatsapp.chats"))
+    assert _left_in(tmp_path) == []
+
+
+def test_a_link_in_the_copy_folders_place_is_refused_and_not_followed(
+    folder: Path, tmp_path: Path
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep").write_text("kept")
+    (_state(tmp_path) / whatsapp.SCRATCH).symlink_to(elsewhere, target_is_directory=True)
+    reply = _run(tmp_path, "whatsapp.chats")
+    assert reply == whatsapp.Reply(whatsapp.INTERNAL, b"", (whatsapp.INTERNAL_LINE + "\n").encode())
+    assert (elsewhere / "keep").read_text() == "kept"
 
 
 def test_a_database_that_keeps_changing_is_copied_again_then_refused(
@@ -396,8 +429,9 @@ def test_a_database_without_the_optional_columns_still_reads(
         ["--", "whatsapp.chats", "[" * 200 + "]" * 200],
     ],
 )
-def test_malformed_arguments_are_internal(argv: list[str], folder: Path) -> None:
-    reply = whatsapp.main(argv)
+def test_malformed_arguments_are_internal(argv: list[str], folder: Path, tmp_path: Path) -> None:
+    state = ["--state", str(_state(tmp_path))]
+    reply = whatsapp.main([*state, *argv] if argv[:1] == ["--"] else argv)
     assert reply == whatsapp.Reply(whatsapp.INTERNAL, b"", (whatsapp.INTERNAL_LINE + "\n").encode())
 
 
@@ -472,12 +506,69 @@ def _child(cwd: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
 
 
 def test_the_child_writes_one_document_and_exits_0(folder: Path) -> None:
-    done = _child(folder, "--", "whatsapp.chats", json.dumps({"root": "chats"}))
+    state = str(_state(folder.parent))
+    done = _child(folder, "--state", state, "--", "whatsapp.chats", json.dumps({"root": "chats"}))
     assert done.returncode == 0 and done.stderr == b""
     assert json.loads(done.stdout)["total"] == 2
 
 
 def test_the_child_exits_with_its_line_and_nothing_on_standard_output(tmp_path: Path) -> None:
-    done = _child(tmp_path, "--", "whatsapp.chats", json.dumps({"root": "chats"}))
+    state = str(_state(tmp_path))
+    done = _child(tmp_path, "--state", state, "--", "whatsapp.chats", json.dumps({"root": "chats"}))
     assert done.returncode == whatsapp.ABSENT and done.stdout == b""
     assert done.stderr.startswith(b"lucille-host whatsapp: no ChatStorage.sqlite")
+
+
+# --- review fixes (#141) ----------------------------------------------------------------------
+
+
+def test_a_search_never_matches_what_it_would_not_show(folder: Path, tmp_path: Path) -> None:
+    """A photo's caption matched would tell Lucille what it says through the match alone, so a
+    search looks only in the kinds whose text it returns (Reed, #141)."""
+    doc = _doc(_run(tmp_path, "whatsapp.search", query="photo caption"))
+    assert (doc["total"], doc["messages"]) == (0, [])
+
+
+def test_paging_back_reaches_every_message_of_a_chat_undated_ones_included(
+    folder: Path, tmp_path: Path
+) -> None:
+    db = sqlite3.connect(folder / whatsapp.DATABASE, isolation_level=None)
+    db.executemany(
+        "INSERT INTO ZWAMESSAGE VALUES (?, 1, 0, NULL, ?, 0, NULL, NULL, NULL, NULL)",
+        [(50, "no date one"), (51, "no date two")],
+    )
+    db.close()
+    seen: list[int] = []
+    page = _doc(_run(tmp_path, "whatsapp.read", chat=1, limit=1))
+    seen += [m["id"] for m in page["messages"]]
+    while page["more_before"]:
+        page = _doc(_run(tmp_path, "whatsapp.read", chat=1, limit=1, before_id=seen[-1]))
+        seen += [m["id"] for m in page["messages"]]
+    assert seen == [12, 11, 10, 51, 50]
+    # The undated ones come oldest, in the same order a single read gives.
+    whole = _doc(_run(tmp_path, "whatsapp.read", chat=1, limit=200))
+    assert [m["id"] for m in whole["messages"]] == [50, 51, 10, 11, 12]
+    assert whole["messages"][0]["date"] is None
+
+
+def test_the_host_empties_the_copy_folder_after_a_child_it_killed(
+    folder: Path, tmp_path: Path, make_context: Any, state_dir: Path
+) -> None:
+    """The child is killed on its timeout before its own clean-up can run (Reed, #141, reproduced
+    with SIGKILL); whatever it copied is gone once the host's execute returns."""
+    from lucille_host.jobs import Job, Ready, check, execute
+
+    ctx = make_context(enabled=["whatsapp.chats"], roots={"chats": folder})
+    ready = check(Job(job_id=JOB_ID, op="whatsapp.chats", args={"root": "chats"}), ctx)
+    assert isinstance(ready, Ready)
+    copy = state_dir / whatsapp.SCRATCH / "tmpcopy"
+    writer = (
+        "import os, time\n"
+        f"os.makedirs({str(copy)!r})\n"
+        f"open(os.path.join({str(copy)!r}, 'c.sqlite'), 'w').write('every message')\n"
+        "time.sleep(60)\n"
+    )
+    ready = dataclasses.replace(ready, argv=(sys.executable, "-c", writer), timeout_s=2)
+    outcome = execute(ready, ctx)
+    assert (outcome.status, outcome.code) == ("failed", "timeout")
+    assert not (state_dir / whatsapp.SCRATCH).exists()

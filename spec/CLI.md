@@ -846,9 +846,9 @@ list of what this project must never claim; a test checks them against it.
 | `gmail.search` | Search your Gmail | Lucille gets the sender, recipients, subject, date and size of up to 50 messages that match its search, never their text. The app password goes only to imap.gmail.com. | false | false |
 | `gmail.read` | Read one Gmail message | Lucille gets one message it names: its headers, up to 32 KB of its text, and its attachments' names, types and sizes, never their contents. | false | false |
 | `credential.ask` | Ask you to save a credential here | Lucille learns only whether you saved the credential it asked for or declined. You type it on this computer; it is never sent to Lucille. | false | false |
-| `whatsapp.chats` | List your WhatsApp chats | Lucille gets the names of up to 200 of your WhatsApp chats, whether each is a group, when its last message came and how many are unread, never a phone number. It reads the WhatsApp app's database in the folder you chose, never WhatsApp's servers. | true | false |
-| `whatsapp.search` | Search your WhatsApp messages | Lucille gets up to 50 messages whose text contains its words: each one's chat, date, sender's name and up to 4 KB of its text, never a phone number, a photo, a voice note or a file. | true | false |
-| `whatsapp.read` | Read one WhatsApp chat | Lucille gets the latest messages of one chat it names, up to 200: each one's date, sender's name and up to 4 KB of its text, never a phone number, a photo, a voice note or a file. | true | false |
+| `whatsapp.chats` | List your WhatsApp chats | Lucille gets the names of up to 200 of your WhatsApp chats, whether each is a group, when its last message came and how many are unread, never the number or WhatsApp id behind a chat. It reads the WhatsApp app's database in the folder you chose, never WhatsApp's servers. | true | false |
+| `whatsapp.search` | Search your WhatsApp messages | Lucille gets up to 50 messages whose text contains its words: each one's chat, date, sender's name and up to 4 KB of its text, never the number or id behind a sender, a photo, a voice note or a file. | true | false |
+| `whatsapp.read` | Read one WhatsApp chat | Lucille gets the latest messages of one chat it names, up to 200: each one's date, sender's name and up to 4 KB of its text, never the number or id behind a sender, a photo, a voice note or a file. | true | false |
 
 ## 9. Folder aliases and folder checks
 

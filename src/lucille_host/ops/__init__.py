@@ -279,10 +279,18 @@ class Operation:
     # redacted and capped (spec/PROTOCOL.md section 13); "ripgrep_json" for ripgrep's --json
     # messages, which the host turns into files.search's document (``_ripgrep.document``).
     output: str | None = None
+    # A folder of the host's own state folder, by name, that the child may write to and that the
+    # host empties once the child has ended, however it ended: a child killed on its timeout or by
+    # `kill` gets no chance to remove what it left there (``jobs._clear_scratch``). None for none.
+    scratch: str | None = None
 
     def __post_init__(self) -> None:
         if self.output is not None and (self.output not in OUTPUTS or self.argv is None):
             raise ValueError(f"{self.name}: an output form is one of a child's: {OUTPUTS}")
+        if self.scratch is not None and (
+            self.argv is None or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", self.scratch)
+        ):
+            raise ValueError(f"{self.name}: a scratch folder is a child's, and a plain name")
         if self.in_process is None:
             return
         if self.argv is not None:
@@ -429,6 +437,8 @@ class Operation:
             **({"args_rule": self.args_rule} if self.args_rule else {}),
             # Written only when it is not text, for the same reason.
             **({"output": self.output} if self.output else {}),
+            # Written only when there is one, for the same reason.
+            **({"scratch": self.scratch} if self.scratch else {}),
             # Written only when true, so that the hashes of entries that send no file contents
             # are the ones they had before the field existed.
             **({"sends_file_content": True} if self.about.sends_file_content else {}),
@@ -493,6 +503,7 @@ def _entry(
     args_rule: str | None = None,
     timeout_s: int = DEFAULT_TIMEOUT_S,
     output: str | None = None,
+    scratch: str | None = None,
 ) -> Operation:
     return Operation(
         name=name,
@@ -506,6 +517,7 @@ def _entry(
         env_copy=None if env_copy is None else MappingProxyType(env_copy),
         args_rule=args_rule,
         output=output,
+        scratch=scratch,
     )
 
 
@@ -628,11 +640,16 @@ _GMAIL_ENTRIES: Final = (
 )
 
 
+# Where the WhatsApp child copies the database: a folder of the host's state folder, which the
+# host empties after each such child (lucille_host/whatsapp.py, SCRATCH, holds the same name).
+WHATSAPP_SCRATCH: Final = "whatsapp-copy"
+
+
 def _whatsapp_argv(name: str) -> tuple[str, ...]:
     return (
         HOST_PYTHON,
         *("-I", "-B", "-W", "ignore", "-X", "utf8", "-m", "lucille_host.whatsapp"),
-        *("--", name, ARGS_JSON),
+        *("--state", HOST_STATE, "--", name, ARGS_JSON),
     )
 
 
@@ -651,9 +668,9 @@ _WHATSAPP_ENTRIES: Final = (
             summary="List your WhatsApp chats",
             sends=(
                 "Lucille gets the names of up to 200 of your WhatsApp chats, whether each is a "
-                "group, when its last message came and how many are unread, never a phone "
-                "number. It reads the WhatsApp app's database in the folder you chose, never "
-                "WhatsApp's servers."
+                "group, when its last message came and how many are unread, never the number or "
+                "WhatsApp id behind a chat. It reads the WhatsApp app's database in the folder "
+                "you chose, never WhatsApp's servers."
             ),
             sends_file_content=True,
         ),
@@ -673,8 +690,8 @@ _WHATSAPP_ENTRIES: Final = (
             summary="Search your WhatsApp messages",
             sends=(
                 "Lucille gets up to 50 messages whose text contains its words: each one's chat, "
-                "date, sender's name and up to 4 KB of its text, never a phone number, a photo, "
-                "a voice note or a file."
+                "date, sender's name and up to 4 KB of its text, never the number or id behind a "
+                "sender, a photo, a voice note or a file."
             ),
             sends_file_content=True,
         ),
@@ -692,8 +709,8 @@ _WHATSAPP_ENTRIES: Final = (
             summary="Read one WhatsApp chat",
             sends=(
                 "Lucille gets the latest messages of one chat it names, up to 200: each one's "
-                "date, sender's name and up to 4 KB of its text, never a phone number, a photo, "
-                "a voice note or a file."
+                "date, sender's name and up to 4 KB of its text, never the number or id behind a "
+                "sender, a photo, a voice note or a file."
             ),
             sends_file_content=True,
         ),
@@ -893,6 +910,7 @@ _ENTRIES = (
             about,
             args_rule="whatsapp-args",
             timeout_s=60,
+            scratch=WHATSAPP_SCRATCH,
         )
         for name, required, properties, about in _WHATSAPP_ENTRIES
     ),
