@@ -409,7 +409,8 @@ nothing: they copy the WhatsApp app's database and read the copy, and change and
   `ZTOJID` or `ZMEMBERJID` is ever selected into a document), reads text only of a text or link
   message (and searches only those kinds), and removes the copy before it exits; the host empties
   `whatsapp-copy` once the child has ended however it ended (`jobs._clear_scratch`, the entries'
-  `scratch`), since a child killed on its timeout or by `kill` cannot. Every string is redacted alone and cut (4 KiB for a
+  `scratch`), since a child killed on its timeout or by `kill` cannot, and `run` empties it once
+  it holds the run lock (`loop.one_run`), for a host that stopped abruptly. Every string is redacted alone and cut (4 KiB for a
   message's text, 256 bytes for a name), and the document fit to 60 KiB as rule `stream-size`
   measures it. The catalog entries (`src/lucille_host/ops/__init__.py`, `_WHATSAPP_ENTRIES`) run it
   with no network and no environment beyond the child's default; the AST lint keeps the module to the
@@ -423,6 +424,7 @@ nothing: they copy the WhatsApp app's database and read the copy, and change and
   `test_what_a_killed_child_left_is_removed_when_the_next_one_starts`,
   `test_the_host_empties_the_copy_folder_after_a_child_it_killed`,
   `test_a_link_in_the_copy_folders_place_is_refused_and_not_followed`,
+  `test_run_empties_a_copy_a_host_that_stopped_abruptly_left`,
   `test_a_search_never_matches_what_it_would_not_show`,
   `test_a_database_that_keeps_changing_is_copied_again_then_refused`,
   `test_a_link_or_a_folder_in_the_databases_place_is_refused`, `test_a_link_in_the_logs_place_is_refused`,

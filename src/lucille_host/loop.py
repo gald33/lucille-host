@@ -121,6 +121,7 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -262,11 +263,23 @@ def one_at_a_time(lock: Path, busy: str, verb: str) -> Iterator[None]:
             os.close(descriptor)
 
 
-def one_run(state_dir: Path) -> contextlib.AbstractContextManager[None]:
+@contextlib.contextmanager
+def one_run(state_dir: Path) -> Iterator[None]:
     """Hold the profile's run lock until the block ends; raise :class:`Failed`, holding nothing,
     when another ``run`` of the profile holds it, in this process or another, or it cannot be
-    taken here."""
-    return one_at_a_time(paths.ensure_dir(state_dir) / RUN_LOCK, ALREADY_RUNNING, "`run`")
+    taken here. Once it holds the lock, it empties every catalog entry's ``scratch`` folder: a
+    host that stopped abruptly while a child ran (power lost, or both SIGKILLed) never emptied it
+    after that child (``jobs._clear_scratch``), and no child can be running now."""
+    with one_at_a_time(paths.ensure_dir(state_dir) / RUN_LOCK, ALREADY_RUNNING, "`run`"):
+        clear_scratch_folders(state_dir)
+        yield
+
+
+def clear_scratch_folders(state_dir: Path) -> None:
+    """Remove every catalog entry's ``scratch`` folder of the state folder. A link in its place is
+    not followed: ``shutil.rmtree`` refuses one, and the error is let go."""
+    for name in sorted({op.scratch for op in OPERATIONS.values() if op.scratch is not None}):
+        shutil.rmtree(Path(state_dir) / name, ignore_errors=True)
 
 
 def next_cursor(

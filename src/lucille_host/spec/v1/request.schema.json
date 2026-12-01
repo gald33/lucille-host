@@ -383,7 +383,7 @@
       }
     },
     "args.whatsapp.chats": {
-      "description": "whatsapp.chats: the chats in the WhatsApp Mac app's database, newest first, never a phone number (spec/PROTOCOL.md section 10).",
+      "description": "whatsapp.chats: the chats in the WhatsApp Mac app's database, newest first, never the phone number or WhatsApp id behind a chat (spec/PROTOCOL.md section 10).",
       "type": "object",
       "additionalProperties": false,
       "required": [

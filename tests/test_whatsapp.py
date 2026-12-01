@@ -572,3 +572,18 @@ def test_the_host_empties_the_copy_folder_after_a_child_it_killed(
     outcome = execute(ready, ctx)
     assert (outcome.status, outcome.code) == ("failed", "timeout")
     assert not (state_dir / whatsapp.SCRATCH).exists()
+
+
+def test_run_empties_a_copy_a_host_that_stopped_abruptly_left(
+    folder: Path, tmp_path: Path, state_dir: Path
+) -> None:
+    """The host and its child both died (power lost, or both SIGKILLed): neither emptied the copy
+    folder. `run` empties it once it holds the run lock, when no child can be running (Reed,
+    #141)."""
+    from lucille_host import loop
+
+    left = state_dir / whatsapp.SCRATCH / "tmpstopped"
+    left.mkdir(parents=True)
+    (left / "c.sqlite").write_bytes(b"every message")
+    with loop.one_run(state_dir):
+        assert not (state_dir / whatsapp.SCRATCH).exists()
