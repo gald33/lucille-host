@@ -16,7 +16,9 @@ the executor, the local policy, the audit log,
 `credential`, which stores credentials for online services on this computer, `github.read`, an
 operation, off by default, that reads one GitHub REST API endpoint with a credential stored here, and
 four Gmail operations, off by default, that list, search and read a Gmail account over IMAP with a Google
-app password stored here (`gmail.check`, `gmail.mailboxes`, `gmail.search`, `gmail.read`), and
+app password stored here (`gmail.check`, `gmail.mailboxes`, `gmail.search`, `gmail.read`), three
+WhatsApp operations, off by default, that list, search and read a copy of the WhatsApp Mac app's own
+database in a folder you add (`whatsapp.chats`, `whatsapp.search`, `whatsapp.read`), and
 `files.search`, off by default, which searches the files of one folder with ripgrep. Those are tested
 against Switchboard's in-process hub and a stand-in for Lucille, not against Lucille itself. The
 conformance suite plays a hostile Lucille against the installed program; the release workflow runs it on
@@ -72,8 +74,13 @@ still pending.
 > how many messages matched, and the sender, recipients, subject, date, size, ids and whether it is unread
 > of up to 50 of them, and `gmail.read` returns one
 > message's headers, up to 32 KiB of its text, and its attachments' names, types and sizes, never their
-> contents. Lucille learns the names of the credentials it asks these operations to use, never their
-> values. `credential.ask` returns only whether you saved the credential it asked you for or declined:
+> contents. `whatsapp.chats` returns the names of up to 200 of your WhatsApp chats, whether each is a
+> group, when its last message came and how many are unread. `whatsapp.search` and `whatsapp.read` return
+> up to 50 and 200 messages, each one's chat, date, sender's name in a group and up to 4 KiB of its text,
+> what other people wrote you included; never the number or WhatsApp id behind a chat or a sender (a name
+> or a message may still hold a number), and never a photo, a voice note or a file. They read a copy of
+> the WhatsApp app's database in a folder you added. Lucille learns the names of the credentials
+> it asks these operations to use, never their values. `credential.ask` returns only whether you saved the credential it asked you for or declined:
 > you type it on this computer, and it is never sent to Lucille.
 > Lucille also learns the host's version, OS family, enabled operation names and folder aliases (never
 > folder paths), each run's exit code and duration, a fingerprint that changes when your local policy
@@ -87,7 +94,9 @@ still pending.
 > never more than 23 h 45 min) expires and the job fails. With `github.read` on, your computer also
 > connects to `api.github.com`, for each read Lucille asks for, with the token you saved for it. With a
 > `gmail.` operation on, it connects to `imap.gmail.com`, for each request to it, with the Gmail address
-> and app password you saved for it, and only reads: it changes, moves, sends and deletes no mail.
+> and app password you saved for it, and only reads: it changes, moves, sends and deletes no mail. The
+> `whatsapp.` operations connect to nothing: they copy the WhatsApp app's database and read the copy, and
+> change and send nothing.
 >
 > Lucille stores what is returned with the job. Lucille's operators, Lucille's assistant and the AI
 > provider it uses can read it. Lucille blanks it 24 hours after the job ends. That is Lucille's policy,
@@ -134,7 +143,7 @@ This repository proves only the host's side. The full design is
 | Path | What it is |
 |---|---|
 | `src/lucille_host/` | The program: the `lucille-host` command and everything it runs. |
-| `src/lucille_host/ops/` | The complete list of operations a release can run: `host.describe`, `host.sleep`, `files.sha256`, `files.search`, `github.read`, `gmail.check`, `gmail.mailboxes`, `gmail.search` and `gmail.read` in `0.1.0`. |
+| `src/lucille_host/ops/` | The complete list of operations a release can run: `host.describe`, `host.sleep`, `files.sha256`, `files.search`, `github.read`, `gmail.check`, `gmail.mailboxes`, `gmail.search` and `gmail.read` in `0.1.0`; `whatsapp.chats`, `whatsapp.search` and `whatsapp.read` after it. |
 | `src/lucille_host/_exec.py` | The only place in the runtime (the program without its conformance suite) allowed to start a process. |
 | `src/lucille_host/_switchboard.py` | The only module in the runtime allowed to import or use `switchboard`. |
 | `src/lucille_host/conformance/` | A test suite that plays a hostile Lucille against the installed program: `python -m lucille_host.conformance` ([VERIFYING.md](VERIFYING.md) step 3). |

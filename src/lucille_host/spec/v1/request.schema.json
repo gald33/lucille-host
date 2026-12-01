@@ -33,6 +33,15 @@
     },
     {
       "$ref": "#/$defs/request.credential.ask"
+    },
+    {
+      "$ref": "#/$defs/request.whatsapp.chats"
+    },
+    {
+      "$ref": "#/$defs/request.whatsapp.search"
+    },
+    {
+      "$ref": "#/$defs/request.whatsapp.read"
     }
   ],
   "$defs": {
@@ -370,6 +379,114 @@
           "minLength": 1,
           "maxLength": 300,
           "pattern": "^[^\\u0000]*$"
+        }
+      }
+    },
+    "args.whatsapp.chats": {
+      "description": "whatsapp.chats: the chats in the WhatsApp Mac app's database, newest first, never the phone number or WhatsApp id behind a chat (spec/PROTOCOL.md section 10).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root"
+      ],
+      "properties": {
+        "root": {
+          "$ref": "#/$defs/root",
+          "description": "The folder alias whose folder holds WhatsApp's ChatStorage.sqlite (the Mac app's shared container, added by the user)."
+        },
+        "query": {
+          "description": "Only chats whose name contains this, ignoring ASCII case.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "limit": {
+          "description": "How many chats, at most; 50 when not given.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      }
+    },
+    "args.whatsapp.search": {
+      "description": "whatsapp.search: the newest messages whose text contains the query, in every chat or one (spec/PROTOCOL.md section 10).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root",
+        "query"
+      ],
+      "properties": {
+        "root": {
+          "$ref": "#/$defs/root",
+          "description": "The folder alias whose folder holds WhatsApp's ChatStorage.sqlite (the Mac app's shared container, added by the user)."
+        },
+        "query": {
+          "description": "The words to find in a message's text, taken literally, ignoring ASCII case.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "chat": {
+          "description": "Only this chat, by its id as whatsapp.chats gives it.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "since": {
+          "description": "Only messages from this day on, UTC (YYYY-MM-DD).",
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "before": {
+          "description": "Only messages before this day, UTC (YYYY-MM-DD).",
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "limit": {
+          "description": "How many messages, at most; 20 when not given.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      }
+    },
+    "args.whatsapp.read": {
+      "description": "whatsapp.read: the latest messages of one chat, oldest first (spec/PROTOCOL.md section 10).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root",
+        "chat"
+      ],
+      "properties": {
+        "root": {
+          "$ref": "#/$defs/root",
+          "description": "The folder alias whose folder holds WhatsApp's ChatStorage.sqlite (the Mac app's shared container, added by the user)."
+        },
+        "chat": {
+          "description": "The chat, by its id as whatsapp.chats gives it.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "before_id": {
+          "description": "Only messages older than this message of the chat, by its id: the next page back.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "limit": {
+          "description": "How many messages, at most; 50 when not given.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
         }
       }
     },
@@ -771,6 +888,129 @@
         },
         "args": {
           "$ref": "#/$defs/args.credential.ask"
+        },
+        "not_after": {
+          "$ref": "#/$defs/not_after"
+        },
+        "caps": {
+          "$ref": "#/$defs/caps"
+        },
+        "min_host_version": {
+          "$ref": "#/$defs/min_host_version"
+        }
+      }
+    },
+    "request.whatsapp.chats": {
+      "description": "A request for whatsapp.chats.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "dir",
+        "job_id",
+        "op",
+        "args",
+        "not_after"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "dir": {
+          "$ref": "#/$defs/dir",
+          "const": "request"
+        },
+        "job_id": {
+          "$ref": "#/$defs/job_id"
+        },
+        "op": {
+          "$ref": "#/$defs/op_name",
+          "const": "whatsapp.chats"
+        },
+        "args": {
+          "$ref": "#/$defs/args.whatsapp.chats"
+        },
+        "not_after": {
+          "$ref": "#/$defs/not_after"
+        },
+        "caps": {
+          "$ref": "#/$defs/caps"
+        },
+        "min_host_version": {
+          "$ref": "#/$defs/min_host_version"
+        }
+      }
+    },
+    "request.whatsapp.search": {
+      "description": "A request for whatsapp.search.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "dir",
+        "job_id",
+        "op",
+        "args",
+        "not_after"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "dir": {
+          "$ref": "#/$defs/dir",
+          "const": "request"
+        },
+        "job_id": {
+          "$ref": "#/$defs/job_id"
+        },
+        "op": {
+          "$ref": "#/$defs/op_name",
+          "const": "whatsapp.search"
+        },
+        "args": {
+          "$ref": "#/$defs/args.whatsapp.search"
+        },
+        "not_after": {
+          "$ref": "#/$defs/not_after"
+        },
+        "caps": {
+          "$ref": "#/$defs/caps"
+        },
+        "min_host_version": {
+          "$ref": "#/$defs/min_host_version"
+        }
+      }
+    },
+    "request.whatsapp.read": {
+      "description": "A request for whatsapp.read.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "dir",
+        "job_id",
+        "op",
+        "args",
+        "not_after"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "dir": {
+          "$ref": "#/$defs/dir",
+          "const": "request"
+        },
+        "job_id": {
+          "$ref": "#/$defs/job_id"
+        },
+        "op": {
+          "$ref": "#/$defs/op_name",
+          "const": "whatsapp.read"
+        },
+        "args": {
+          "$ref": "#/$defs/args.whatsapp.read"
         },
         "not_after": {
           "$ref": "#/$defs/not_after"

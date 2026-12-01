@@ -1829,39 +1829,44 @@ extension SelfTest {
         }
         let listed = VerbOutcome.done(fixtures["ops-list"]?.objects ?? []).abilities
         report.expect(listed.map(\.name) == ["host.describe", "host.sleep", "files.sha256", "files.search", "github.read",
-                                             "gmail.check", "gmail.mailboxes", "gmail.search", "gmail.read", "credential.ask"]
-                          && listed.map(\.state) == [.enabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled]
-                          && listed.map(\.isOn) == [true, false, false, false, false, false, false, false, false, false]
-                          && listed.map(\.diagnostic) == [false, true, false, false, false, false, false, false, false, false]
-                          && listed.map(\.sendsFileContent) == [false, false, false, true, false, false, false, false, false, false],
+                                             "gmail.check", "gmail.mailboxes", "gmail.search", "gmail.read", "credential.ask",
+                                             "whatsapp.chats", "whatsapp.search", "whatsapp.read"]
+                          && listed.map(\.state) == [.enabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled]
+                          && listed.map(\.isOn) == [true, false, false, false, false, false, false, false, false, false, false, false, false]
+                          && listed.map(\.diagnostic) == [false, true, false, false, false, false, false, false, false, false, false, false, false]
+                          && listed.map(\.sendsFileContent) == [false, false, false, true, false, false, false, false, false, false, true, true, true],
                       "ops list reads each operation in catalog order, its switch from enabled", "\(listed)")
         let shown = listed.filter(\.isShown)
         report.expect(shown.map(\.title) == ["Check a file's fingerprint", "Search the files in a folder", "Read from GitHub with a token kept here",
-                                             "Check that Gmail can be read", "List your Gmail mailboxes", "Search your Gmail", "Read one Gmail message"]
+                                             "Check that Gmail can be read", "List your Gmail mailboxes", "Search your Gmail", "Read one Gmail message",
+                                             "List your WhatsApp chats", "Search your WhatsApp messages", "Read one WhatsApp chat"]
                           && shown.map(\.detail) == ["Lucille gets a code that identifies the file's exact contents, not the contents.",
                                                      "Lucille gets the lines that match its search in the files of one folder you added, with each file's path inside that folder, up to 200 lines a file. Hidden files are never searched.",
                                                      "Lucille gets GitHub's reply to one read it names: your repositories, issues, pull requests, commits or a README. The token goes only to api.github.com; Lucille learns only its name.",
                                                      "Lucille learns whether the app password kept here still signs in to Gmail.",
                                                      "Lucille gets the names of your Gmail mailboxes and labels.",
                                                      "Lucille gets the sender, recipients, subject, date and size of up to 50 messages that match its search, never their text. The app password goes only to imap.gmail.com.",
-                                                     "Lucille gets one message it names: its headers, up to 32 KB of its text, and its attachments' names, types and sizes, never their contents."],
-                      "the menu lists files.sha256, files.search, github.read and the gmail operations, in the core's words, not credential.ask, which the app cannot answer yet", "\(shown)")
+                                                     "Lucille gets one message it names: its headers, up to 32 KB of its text, and its attachments' names, types and sizes, never their contents.",
+                                                     "Lucille gets the names of up to 200 of your WhatsApp chats, whether each is a group, when its last message came and how many are unread, never the number or WhatsApp id behind a chat. It reads the WhatsApp app's database in the folder you chose, never WhatsApp's servers.",
+                                                     "Lucille gets up to 50 messages whose text contains its words: each one's chat, date, sender's name and up to 4 KB of its text, never the number or id behind a sender, a photo, a voice note or a file.",
+                                                     "Lucille gets the latest messages of one chat it names, up to 200: each one's date, sender's name and up to 4 KB of its text, never the number or id behind a sender, a photo, a voice note or a file."],
+                      "the menu lists files.sha256, files.search, github.read, the gmail operations and the whatsapp operations, in the core's words, not credential.ask, which the app cannot answer yet", "\(shown)")
         let every = VerbOutcome.done(fixtures["ops-list-every-state"]?.objects ?? []).abilities
         report.expect(every.map(\.state) == [.disabled, .unavailable(missingExecutable: "/bin/sleep"), .disabledByUpgrade, .disabled, .disabled,
-                                              .disabled, .disabled, .disabled, .disabled, .disabled, .notInCatalog]
-                          && every.map(\.isOn) == [false, true, false, false, false, false, false, false, false, false, false]
-                          && every.map(\.canChange) == [true, true, true, true, true, true, true, true, true, true, false]
-                          && every.map(\.isShown) == [false, false, true, true, true, true, true, true, true, false, false],
+                                              .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .disabled, .notInCatalog]
+                          && every.map(\.isOn) == [false, true, false, false, false, false, false, false, false, false, false, false, false, false]
+                          && every.map(\.canChange) == [true, true, true, true, true, true, true, true, true, true, true, true, true, false]
+                          && every.map(\.isShown) == [false, false, true, true, true, true, true, true, true, false, true, true, true, false],
                       "every state reads: one this Mac can't run is on as the policy says, and can be turned off", "\(every)")
         let content = VerbOutcome.done(fixtures["ops-list-sends-file-content"]?.objects ?? []).abilities
         let questionOn: [Bool] = content.map { $0.asksFirst(turningOn: true) }
         let questionOff: [Bool] = content.map { $0.asksFirst(turningOn: false) }
-        report.expect(questionOn == [false, false, true, true, false, false, false, false, false, false]
-                          && questionOff == [false, false, false, false, false, false, false, false, false, false],
+        report.expect(questionOn == [false, false, true, true, false, false, false, false, false, false, true, true, true]
+                          && questionOff == [false, false, false, false, false, false, false, false, false, false, false, false, false],
                       "only the operations that send file contents ask first, and only before they are turned on",
                       "\(questionOn) \(questionOff)")
         let sendsContent = content.first(where: { $0.sendsFileContent })
-        report.expect(content.map(\.sendsFileContent) == [false, false, true, true, false, false, false, false, false, false]
+        report.expect(content.map(\.sendsFileContent) == [false, false, true, true, false, false, false, false, false, false, true, true, true]
                           && sendsContent.map({ HostText.turnOnQuestion($0).text }) == sendsContent?.detail,
                       "an operation that sends file contents says so in a field, which the question before it is turned on reads",
                       "\(content)")
@@ -1950,10 +1955,13 @@ extension SelfTest {
                                      "gmail.mailboxes": "List your Gmail mailboxes",
                                      "gmail.search": "Search your Gmail",
                                      "gmail.read": "Read one Gmail message",
-                                     "credential.ask": "Ask you to save a credential here"],
+                                     "credential.ask": "Ask you to save a credential here",
+                                     "whatsapp.chats": "List your WhatsApp chats",
+                                     "whatsapp.search": "Search your WhatsApp messages",
+                                     "whatsapp.read": "Read one WhatsApp chat"],
                           "ops list --json gives each operation's summary, in the core's words", "\(listed)")
             let every = VerbOutcome.done(fixtures["ops-list-every-state"]?.objects ?? []).summaries
-            report.expect(every.count == 10 && every["host.nothing"] == nil,
+            report.expect(every.count == 13 && every["host.nothing"] == nil,
                           "a policy entry this release does not have has no summary", "\(every)")
             report.expect(VerbOutcome.done(fixtures["log"]?.objects ?? []).logLines
                               == [#"{"kind":"test","n":1}"#, #"{"kind":"test","n":2}"#],
@@ -3008,8 +3016,9 @@ extension SelfTest {
                               sendsFileContent: false, diagnostic: false)
         let lackingOnPage = lacking.isOnSetUpPage
         report.expect(onPage == ["host.describe", "files.sha256", "files.search", "github.read",
-                                 "gmail.check", "gmail.mailboxes", "gmail.search", "gmail.read"] && !lackingOnPage,
-                      "What Lucille may do switches host.describe, files.sha256, files.search, github.read and the gmail operations, not host.sleep, which is for testing, nor credential.ask, which the app cannot answer yet, nor a name this release lacks",
+                                 "gmail.check", "gmail.mailboxes", "gmail.search", "gmail.read",
+                                 "whatsapp.chats", "whatsapp.search", "whatsapp.read"] && !lackingOnPage,
+                      "What Lucille may do switches host.describe, files.sha256, files.search, github.read, the gmail operations and the whatsapp operations, not host.sleep, which is for testing, nor credential.ask, which the app cannot answer yet, nor a name this release lacks",
                       "\(onPage)")
 
         // The way the app feeds it: this session's pairing started at `at`, in the pairing flow's

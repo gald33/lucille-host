@@ -9,7 +9,8 @@ untested by a third party.
 **What to read.**
 - `src/lucille_host/ops/` is the complete list of operations Lucille can ask the host to run. In
   `0.1.0` it holds `host.describe`, `host.sleep`, `files.sha256`, `files.search`, `github.read`,
-  `gmail.check`, `gmail.mailboxes`, `gmail.search` and `gmail.read`; `lucille-host ops list` prints them. `src/lucille_host/_exec.py` is the one place a process starts.
+  `gmail.check`, `gmail.mailboxes`, `gmail.search` and `gmail.read`; later releases add `credential.ask`,
+  `whatsapp.chats`, `whatsapp.search` and `whatsapp.read`. `lucille-host ops list` prints them. `src/lucille_host/_exec.py` is the one place a process starts.
 - [CLAIMS.md](CLAIMS.md) maps each sentence of the privacy claim to the code and test behind it.
 - [decisions/0001-host-design.md](decisions/0001-host-design.md) is the design.
 - [spec/PROTOCOL.md](spec/PROTOCOL.md) is the protocol between Lucille and the host, `lucille.exec/1`:

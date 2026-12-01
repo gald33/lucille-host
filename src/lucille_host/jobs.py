@@ -41,6 +41,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -252,6 +254,15 @@ def _never() -> bool:
     return False
 
 
+def _clear_scratch(operation: Operation, ctx: Context) -> None:
+    """Empty the folder of the state folder that ``operation`` names as its scratch, once its child
+    has ended however it ended. The host runs one request at a time, so nothing else is using it.
+    A link in its place is not followed: ``shutil.rmtree`` refuses one, and the error is let go."""
+    if operation.scratch is None or ctx.state_dir is None:
+        return
+    shutil.rmtree(os.path.join(ctx.state_dir, operation.scratch), ignore_errors=True)
+
+
 def execute(ready: Ready, ctx: Context) -> Outcome:
     """Run a job that passed every check.
 
@@ -320,6 +331,8 @@ def execute(ready: Ready, ctx: Context) -> Outcome:
         if stopped.reason == "abandoned":
             raise Abandoned from None
         return Outcome(status="failed", code="interrupted", duration_ms=0)
+    finally:
+        _clear_scratch(ready.operation, ctx)
     # Killed because the room was abandoned: no reply, and a user's kill request stays as it was.
     abandoned = result.ended == "killed" and stop()
     if result.ended == "killed" and not abandoned:

@@ -739,6 +739,9 @@ def test_the_abilities_menu_says_the_cores_words() -> None:
         "gmail.mailboxes",
         "gmail.search",
         "gmail.read",
+        "whatsapp.chats",
+        "whatsapp.search",
+        "whatsapp.read",
     }
     assert OPERATIONS["host.sleep"].about.diagnostic
     # What the ui check looks for in the menu is the core's words for each listed ability.
@@ -1222,14 +1225,16 @@ def test_content_sending_ops_ask_first() -> None:
     )
     assert [op["sends_file_content"] for op in stub["stdout"]] == [False, False, True, True] + [
         False
-    ] * 6
+    ] * 6 + [True] * 3
     selftest = _SELF_TEST.read_text(encoding="utf-8")
     assert "ops-list-sends-file-content" in selftest
     assert "let questionOn: [Bool] = content.map { $0.asksFirst(turningOn: true) }" in selftest
     assert (
-        "questionOn == [false, false, true, true, false, false, false, false, false, false]\n"
+        "questionOn == [false, false, true, true, false, false, false, false, false, false,"
+        " true, true, true]\n"
         "                          && questionOff == "
-        "[false, false, false, false, false, false, false, false, false, false]" in selftest
+        "[false, false, false, false, false, false, false, false, false, false, false, false,"
+        " false]" in selftest
     )
 
 

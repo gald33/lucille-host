@@ -27,8 +27,8 @@ PROBED: tuple[str, ...] = (
     "CPython 3.14.6 on darwin",
 )
 
-# The standard-library modules scanned: RUNTIME_IMPORTS, EXEC_IMPORTS, PROXY_IMPORTS and
-# VERIFY_IMPORTS, less the rest.
+# The standard-library modules scanned: RUNTIME_IMPORTS, EXEC_IMPORTS, PROXY_IMPORTS,
+# VERIFY_IMPORTS and WHATSAPP_IMPORTS, less the rest.
 SCANNED: frozenset[str] = frozenset(
     {
         "__future__",
@@ -63,6 +63,7 @@ SCANNED: frozenset[str] = frozenset(
         "shutil",
         "signal",
         "socket",
+        "sqlite3",
         "ssl",
         "stat",
         "subprocess",
@@ -337,6 +338,12 @@ REEXPORTS: Mapping[str, tuple[str, ...]] = {
     "socket.os": ("os",),
     "socket.selectors": ("selectors",),
     "socket.sys": ("sys",),
+    "sqlite3.collections": ("collections",),
+    "sqlite3.datetime": ("datetime",),
+    "sqlite3.dbapi2.collections": ("collections",),
+    "sqlite3.dbapi2.datetime": ("datetime",),
+    "sqlite3.dbapi2.time": ("time",),
+    "sqlite3.time": ("time",),
     "ssl._socket": ("socket",),
     "ssl._ssl": ("_ssl",),
     "ssl.base64": ("base64",),
@@ -475,6 +482,8 @@ SUBMODULES: frozenset[str] = frozenset(
         "re._compiler",
         "re._constants",
         "re._parser",
+        "sqlite3.dbapi2",
+        "sqlite3.dump",
         "tomllib._parser",
         "tomllib._re",
         "tomllib._types",

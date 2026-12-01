@@ -408,6 +408,9 @@ ABILITY_TITLES: Final = {
     "gmail.mailboxes": "List your Gmail mailboxes",
     "gmail.search": "Search your Gmail",
     "gmail.read": "Read one Gmail message",
+    "whatsapp.chats": "List your WhatsApp chats",
+    "whatsapp.search": "Search your WhatsApp messages",
+    "whatsapp.read": "Read one WhatsApp chat",
 }
 # The core's words for credential.ask, which the menu leaves out until the app can show an ask
 # (App/HostText.swift, `answeredInATerminal`).
@@ -436,6 +439,22 @@ ABILITY_DETAILS: Final = {
     "gmail.read": (
         "Lucille gets one message it names: its headers, up to 32 KB of its text, and its "
         "attachments' names, types and sizes, never their contents."
+    ),
+    "whatsapp.chats": (
+        "Lucille gets the names of up to 200 of your WhatsApp chats, whether each is a group, "
+        "when its last message came and how many are unread, never the number or WhatsApp id "
+        "behind a chat. It reads the WhatsApp app's database in the folder you chose, never "
+        "WhatsApp's servers."
+    ),
+    "whatsapp.search": (
+        "Lucille gets up to 50 messages whose text contains its words: each one's chat, date, "
+        "sender's name and up to 4 KB of its text, never the number or id behind a sender, a "
+        "photo, a voice note or a file."
+    ),
+    "whatsapp.read": (
+        "Lucille gets the latest messages of one chat it names, up to 200: each one's date, "
+        "sender's name and up to 4 KB of its text, never the number or id behind a sender, a "
+        "photo, a voice note or a file."
     ),
 }
 WELCOME_TITLE: Final = f"{APP_NAME} is in your menu bar"

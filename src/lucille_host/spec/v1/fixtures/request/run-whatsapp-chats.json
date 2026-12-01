@@ -1,0 +1,22 @@
+{
+  "description": "whatsapp.chats of the WhatsApp folder, those whose name holds a word.",
+  "valid": true,
+  "schema_valid": true,
+  "expect": {
+    "reply": {
+      "status": "done"
+    }
+  },
+  "body": {
+    "v": "lucille.exec/1",
+    "dir": "request",
+    "job_id": "00000000-0000-4000-8000-000000001508",
+    "op": "whatsapp.chats",
+    "args": {
+      "root": "docs",
+      "query": "family",
+      "limit": 20
+    },
+    "not_after": 1767229200
+  }
+}

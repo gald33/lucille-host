@@ -117,6 +117,14 @@ The first version.
   which refuses in `reason` the characters that would move, hide or blank out text, and runs of spaces.
   The host's side is in [decisions/0003](../decisions/0003-local-credentials.md) ("Entry"). Lucille sends it
   only with `min_host_version` set to the first release whose catalog has it.
+- **Added in the draft, 2026-12-01: `whatsapp.chats`, `whatsapp.search` and `whatsapp.read`,** three
+  read-only operations that read the WhatsApp Mac app's own database, `ChatStorage.sqlite`, in a folder the
+  user added as a root (§10). They take `root` like `files.search`, and each reads a private copy of the
+  database and its log, never the app's files and never WhatsApp's servers. Their replies are a child's
+  output: one JSON object on `stdout`, and an exit code that says how it went (§11). No field, status or
+  code was added; one prose rule was, `whatsapp-args` (§10), which the host checks after the schema, before
+  anything runs. Lucille sends them only with `min_host_version` set to the first release whose catalog has
+  them.
 - **Files.** JSON Schemas (draft 2020-12) for the request, the reply and the `host.describe` document, closed
   at every level; golden fixtures for requests, replies, `host.describe` documents and decoding. Both ship
   in the wheel under `lucille_host/spec/v1/`.

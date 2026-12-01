@@ -51,6 +51,9 @@ CATALOG = (
     "gmail.search",
     "gmail.read",
     "credential.ask",
+    "whatsapp.chats",
+    "whatsapp.search",
+    "whatsapp.read",
 )
 REFUSED_CODES = (
     "unknown_op",
@@ -77,6 +80,7 @@ PROSE_RULES = (
     "stream-size",
     "not-after-range",
     "gmail-args",
+    "whatsapp-args",
     "credential-ask-args",
     "search-bytes",
 )
@@ -102,6 +106,24 @@ def gmail_args_broken(op: Any, args: Any) -> bool:
                 return True
         if key == "id" and value.isascii() and value.isdigit() and int(value) > GMAIL_ID_MAX:
             return True
+    return False
+
+
+def whatsapp_args_broken(op: Any, args: Any) -> bool:
+    """Rule whatsapp-args (spec/PROTOCOL.md section 10): a WhatsApp operation's argument holding a
+    control character, or a date that does not exist."""
+    if not isinstance(op, str) or not op.startswith("whatsapp.") or not isinstance(args, dict):
+        return False
+    for key, value in args.items():
+        if not isinstance(value, str):
+            continue
+        if _CONTROL.search(value):
+            return True
+        if key in ("since", "before") and _DATE.fullmatch(value):
+            try:
+                datetime.date.fromisoformat(value)
+            except ValueError:
+                return True
     return False
 
 
@@ -276,6 +298,12 @@ def prose_violations(
     if (
         kind == "request"
         and isinstance(body, dict)
+        and whatsapp_args_broken(body.get("op"), body.get("args"))
+    ):
+        broken.append("whatsapp-args")
+    if (
+        kind == "request"
+        and isinstance(body, dict)
         and credential_ask_args_broken(body.get("op"), body.get("args"))
     ):
         broken.append("credential-ask-args")
@@ -359,7 +387,11 @@ def _bad_args(op: str, args: Any) -> bool:
     schema["$ref"] = f"#/$defs/args.{op}"
     if not validator_for(schema).is_valid(args):
         return True
-    if gmail_args_broken(op, args) or credential_ask_args_broken(op, args):
+    if (
+        gmail_args_broken(op, args)
+        or whatsapp_args_broken(op, args)
+        or credential_ask_args_broken(op, args)
+    ):
         return True
     return any(isinstance(v, float) for v in walk(args))
 

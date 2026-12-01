@@ -1,0 +1,23 @@
+{
+  "description": "whatsapp.read of one chat's 30 messages before a message.",
+  "valid": true,
+  "schema_valid": true,
+  "expect": {
+    "reply": {
+      "status": "done"
+    }
+  },
+  "body": {
+    "v": "lucille.exec/1",
+    "dir": "request",
+    "job_id": "00000000-0000-4000-8000-000000001511",
+    "op": "whatsapp.read",
+    "args": {
+      "root": "docs",
+      "chat": 42,
+      "before_id": 9001,
+      "limit": 30
+    },
+    "not_after": 1767229200
+  }
+}
