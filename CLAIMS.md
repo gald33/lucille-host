@@ -406,7 +406,10 @@ nothing: they copy the WhatsApp app's database and read the copy, and change and
   host's own state folder (after removing what an earlier child left there), copies again while
   either changed during the copy (exit 5 after three), opens the copy with `PRAGMA query_only`,
   selects chats by `ZPARTNERNAME` and messages by `ZTEXT` only (no `ZCONTACTJID`, `ZFROMJID`,
-  `ZTOJID` or `ZMEMBERJID` is ever selected into a document), reads text only of a text or link
+  `ZTOJID` or `ZMEMBERJID` is ever selected into a document; `ZMEMBERJID` is used only to join a
+  group member to their profile's push name, `ZWAPROFILEPUSHNAME.ZPUSHNAME`, the sender's name when
+  the app holds no contact name; a message's own `ZPUSHNAME`, an encoded record in the app's
+  current form, is never read), reads text only of a text or link
   message (and searches only those kinds), and removes the copy before it exits; the host empties
   `whatsapp-copy` once the child has ended however it ended (`jobs._clear_scratch`, the entries'
   `scratch`), since a child killed on its timeout or by `kill` cannot, and `run` empties it once

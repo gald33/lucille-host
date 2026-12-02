@@ -50,7 +50,8 @@ and nothing the database holds:
 What Lucille gets: chats by name and number (the database's own row number), never the phone
 number or WhatsApp id behind a chat or a sender (no such column is selected; a name the app shows,
 or a message's text, may still hold a number); messages' dates, whether you sent them, the name
-WhatsApp shows for a group's sender, and their text, cut to :data:`TEXT_CAP`. Media, documents and
+WhatsApp shows for a group's sender (their contact name, else their profile's push name, else
+null), and their text, cut to :data:`TEXT_CAP`. Media, documents and
 voice notes are never read: a message of that kind comes with its kind and no content.
 """
 
@@ -119,9 +120,15 @@ NEEDED: Final = {
 # Read when the database has them, and left out when it has not.
 OPTIONAL: Final = {
     "ZWACHATSESSION": ("ZUNREADCOUNT", "ZARCHIVED"),
-    "ZWAMESSAGE": ("ZMESSAGETYPE", "ZGROUPMEMBER", "ZPUSHNAME"),
+    "ZWAMESSAGE": ("ZMESSAGETYPE", "ZGROUPMEMBER"),
     "ZWAGROUPMEMBER": ("Z_PK", "ZCONTACTNAME"),
 }
+# A group member's own WhatsApp name, when the app holds no contact name for them: the profile's
+# push name, found through the member's JID. The JID is used only to join, never selected. The
+# message's own ZPUSHNAME is never read: in the app's current form it holds an encoded record, not
+# a name (seen 2026-12-02 on a real database: base64 of a protocol buffer whose first field is a
+# timestamp), so taking it for a name sent that record to Lucille as the sender.
+PROFILES: Final = {"ZWAGROUPMEMBER": ("ZMEMBERJID",), "ZWAPROFILEPUSHNAME": ("ZJID", "ZPUSHNAME")}
 # A message's date as the listings order by it: one with no date sorts as the oldest.
 _WHEN: Final = "coalesce(m.ZMESSAGEDATE, -1e300)"
 # A chat that is not a conversation: WhatsApp's status updates.
@@ -286,10 +293,13 @@ class _Form:
     chats: frozenset[str]
     messages: frozenset[str]
     members: bool
+    profiles: bool
 
 
 def _form(db: sqlite3.Connection) -> _Form:
-    found = {table: _columns(db, table) for table in (*NEEDED, "ZWAGROUPMEMBER")}
+    found = {
+        table: _columns(db, table) for table in (*NEEDED, "ZWAGROUPMEMBER", "ZWAPROFILEPUSHNAME")
+    }
     for table, columns in NEEDED.items():
         if not set(columns) <= found[table]:
             raise _Stop(REFUSED, "form")
@@ -297,6 +307,7 @@ def _form(db: sqlite3.Connection) -> _Form:
         chats=frozenset(found["ZWACHATSESSION"] & set(OPTIONAL["ZWACHATSESSION"])),
         messages=frozenset(found["ZWAMESSAGE"] & set(OPTIONAL["ZWAMESSAGE"])),
         members=set(OPTIONAL["ZWAGROUPMEMBER"]) <= found["ZWAGROUPMEMBER"],
+        profiles=all(set(columns) <= found[table] for table, columns in PROFILES.items()),
     )
 
 
@@ -373,11 +384,17 @@ def _chats(db: sqlite3.Connection, form: _Form, args: Mapping[str, Any]) -> dict
 def _message_select(form: _Form) -> tuple[str, str]:
     """The columns and joins a message is read with: (select list, from clause)."""
     kind = "m.ZMESSAGETYPE" if "ZMESSAGETYPE" in form.messages else "0"
-    push = "m.ZPUSHNAME" if "ZPUSHNAME" in form.messages else "NULL"
     if form.members and "ZGROUPMEMBER" in form.messages:
         member, join = "g.ZCONTACTNAME", "LEFT JOIN ZWAGROUPMEMBER g ON g.Z_PK = m.ZGROUPMEMBER"
+        if form.profiles:
+            # One push name per member: a JID with two rows must not repeat the message.
+            push = (
+                "(SELECT p.ZPUSHNAME FROM ZWAPROFILEPUSHNAME p WHERE p.ZJID = g.ZMEMBERJID LIMIT 1)"
+            )
+        else:
+            push = "NULL"
     else:
-        member, join = "NULL", ""
+        member, push, join = "NULL", "NULL", ""
     columns = (
         "m.Z_PK, m.ZCHATSESSION, c.ZPARTNERNAME, c.ZSESSIONTYPE, m.ZMESSAGEDATE, m.ZISFROMME, "
         f"m.ZTEXT, {kind}, {member}, {push}"

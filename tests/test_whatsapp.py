@@ -27,6 +27,10 @@ from lucille_host import _output, envelope, ops, whatsapp
 ALICE_JID = "15550000001@s.whatsapp.net"
 GROUP_JID = "120363000000000001@g.us"
 MEMBER_JID = "15550000002@s.whatsapp.net"
+MEMBER2_JID = "15550000003@s.whatsapp.net"
+# What the app now keeps in a message's own ZPUSHNAME: an encoded record, not a name (the shape
+# seen on a real database 2026-12-02; this value is made up). It must never reach a document.
+ENCODED_PUSH = "CAEQAhgDIAQoBTAGOAdACEgJUApYC2AM"
 JOB_ID = "00000000-0000-4000-8000-000000000141"
 SECRET_BLOCK = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"
 
@@ -41,6 +45,7 @@ CREATE TABLE ZWACHATSESSION (
     ZLASTMESSAGEDATE TIMESTAMP, ZSESSIONTYPE INTEGER, ZUNREADCOUNT INTEGER, ZARCHIVED INTEGER
 );
 CREATE TABLE ZWAGROUPMEMBER (Z_PK INTEGER PRIMARY KEY, ZMEMBERJID VARCHAR, ZCONTACTNAME VARCHAR);
+CREATE TABLE ZWAPROFILEPUSHNAME (Z_PK INTEGER PRIMARY KEY, ZJID VARCHAR, ZPUSHNAME VARCHAR);
 CREATE TABLE ZWAMESSAGE (
     Z_PK INTEGER PRIMARY KEY, ZCHATSESSION INTEGER, ZISFROMME INTEGER, ZMESSAGEDATE TIMESTAMP,
     ZTEXT VARCHAR, ZMESSAGETYPE INTEGER, ZGROUPMEMBER INTEGER, ZPUSHNAME VARCHAR,
@@ -60,6 +65,8 @@ def _seed(db: sqlite3.Connection) -> None:
         ],
     )
     db.execute("INSERT INTO ZWAGROUPMEMBER VALUES (1, ?, 'Dana')", (MEMBER_JID,))
+    db.execute("INSERT INTO ZWAGROUPMEMBER VALUES (2, ?, NULL)", (MEMBER2_JID,))
+    db.execute("INSERT INTO ZWAPROFILEPUSHNAME VALUES (1, ?, 'Ron')", (MEMBER2_JID,))
     db.executemany(
         "INSERT INTO ZWAMESSAGE VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
@@ -78,7 +85,7 @@ def _seed(db: sqlite3.Connection) -> None:
             ),
             (12, 1, 0, _apple("2026-11-20", 60), "photo caption", 1, None, None, ALICE_JID, None),
             (20, 2, 0, _apple("2026-11-21"), "Trail dinner after?", 0, 1, "D", GROUP_JID, None),
-            (21, 2, 0, _apple("2026-11-22"), "Meet at 7", 0, None, "Ron", GROUP_JID, None),
+            (21, 2, 0, _apple("2026-11-22"), "Meet at 7", 0, 2, ENCODED_PUSH, GROUP_JID, None),
             (30, 3, 0, _apple("2026-11-25"), "status dinner", 0, None, None, None, None),
         ],
     )
@@ -172,6 +179,27 @@ def test_search_finds_text_in_every_chat_newest_first(folder: Path, tmp_path: Pa
     assert "sender" not in doc["messages"][2] and doc["messages"][1]["from_me"] is True
 
 
+def test_sender_is_the_members_name_never_the_messages_push_record(
+    folder: Path, tmp_path: Path
+) -> None:
+    """A member with no contact name is named by their profile's push name, found through their
+    JID; the message's own ZPUSHNAME, an encoded record in the app's current form, is never used."""
+    doc = _doc(_run(tmp_path, "whatsapp.read", chat=2))
+    senders = {m["id"]: m["sender"] for m in doc["messages"]}
+    assert senders == {20: "Dana", 21: "Ron"}
+    assert ENCODED_PUSH not in json.dumps(doc)
+
+
+def test_sender_is_null_without_a_profile_name(folder: Path, tmp_path: Path) -> None:
+    """With no profile push name for the member, the sender is null, never the message's record."""
+    db = sqlite3.connect(folder / whatsapp.DATABASE, isolation_level=None)
+    db.execute("DELETE FROM ZWAPROFILEPUSHNAME")
+    db.close()
+    doc = _doc(_run(tmp_path, "whatsapp.read", chat=2))
+    assert {m["id"]: m["sender"] for m in doc["messages"]} == {20: "Dana", 21: None}
+    assert ENCODED_PUSH not in json.dumps(doc)
+
+
 def test_search_narrows_by_chat_and_dates(folder: Path, tmp_path: Path) -> None:
     assert [
         m["id"] for m in _doc(_run(tmp_path, "whatsapp.search", query="dinner", chat=1))["messages"]
@@ -221,7 +249,7 @@ def test_no_reply_carries_a_whatsapp_id_or_phone_number(folder: Path, tmp_path: 
         _run(tmp_path, "whatsapp.read", chat=2),
     ]
     for reply in replies:
-        for jid in (ALICE_JID, GROUP_JID, MEMBER_JID):
+        for jid in (ALICE_JID, GROUP_JID, MEMBER_JID, MEMBER2_JID):
             assert jid.split("@")[0].encode() not in reply.stdout
 
 
