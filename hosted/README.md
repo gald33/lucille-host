@@ -16,6 +16,15 @@ The base is Debian 12 slim, by digest. `uv sync --locked` installs the host and 
 `/opt/lucille-host`. Nothing secret is in the image: no pair secret, no token, no credential.
 `tests/test_hosted_image.py` builds it (when Docker is available), runs it, and looks in every layer.
 
+## Published
+
+[hosted-image.yml](../.github/workflows/hosted-image.yml) builds the image from `main`, runs those tests on it
+and pushes the same bytes to `ghcr.io/gald33/lucille-host-hosted`, tagged with the commit. Its last step prints
+the digest. Run the image by that digest: a tag can be moved.
+
+The package is private when GitHub first makes it. The repository owner makes it public once, in the package's
+settings; no file here can.
+
 ## What is in it
 
 | | |
@@ -29,7 +38,7 @@ The base is Debian 12 slim, by digest. `uv sync --locked` installs the host and 
 
 ## Run it
 
-    docker run --init --rm -it lucille-host-hosted lucille-host --version
+    docker run --init --rm lucille-host-hosted --version
     docker run --init -d --name capsule -v capsule-home:/home/lucille lucille-host-hosted
 
 The first container for a user pairs with nobody there: the provisioner passes the pairing code Lucille made
