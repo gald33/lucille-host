@@ -5,7 +5,7 @@
 #     docker build -f hosted/Dockerfile -t lucille-host-hosted .
 #
 # Nothing secret goes in: no pair secret, no token, no credential. The pair is made when a
-# container first runs, with `lucille-host pair begin --store-file`, and lives in the user's state
+# container first runs, with `lucille-host pair provisioned`, and lives in the user's state
 # folder, which a provisioner keeps on a volume (hosted/README.md). tests/test_hosted_image.py
 # builds this file and looks for a secret in every layer.
 
