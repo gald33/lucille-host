@@ -66,6 +66,7 @@ def test_catalog_entries() -> None:
         "whatsapp.chats",
         "whatsapp.search",
         "whatsapp.read",
+        "shell.run",
     }
     with pytest.raises(TypeError):
         OPERATIONS["host.shell"] = OPERATIONS["host.describe"]  # type: ignore[index]
@@ -234,6 +235,7 @@ HASHES = {
     "whatsapp.chats": "6d884aa6f1dfb44029c7566390db93a3777ffe503e4ca6a5e94cf08ed3ab2b6d",
     "whatsapp.search": "8383da84e11153197ffb8afe051911d74f4557c46d1b896e9b727dfcda720877",
     "whatsapp.read": "97936988b22b2c5aab0c6b55a9e9649ab68f15413852260685faa3a582faf787",
+    "shell.run": "a4c7760f3d38494a1ab1d725a62f60b4b8e6daffc9796a36df5c80e4d0e30060",
 }
 VERSION_BEFORE_WORDS = "06fe2f327b0916227970e377eaad94b064a7631bd7ff2696b3cef675bd607f35"
 VERSION_WITH_GITHUB_READ = "49f81c2d24e04c15a0b38268434523da60ee4cb5bbb8283c8f4f725e15711652"
@@ -241,6 +243,7 @@ VERSION_WITH_GMAIL = "dc430cc7c08f0f36be46233c2d807ddb7ec7de07746ddb990e3247a950
 VERSION_WITH_FILES_SEARCH = "fbb41771c2e57bd99a0873ac65bf852a3bff6d529efa9636ae4d5a9b330e97bc"
 VERSION_WITH_ASK = "ffda8ab1c65ac3fe446d714994d43456b40baa37f3c1d87c64a33bdc6d5d255a"
 VERSION_WITH_WHATSAPP = "1221a152bfefb79852addb6fa594ab9afe2b957736e2bd86c6754247cf6d878c"
+VERSION_WITH_SHELL = "149abf35970801fae1c80cf3de865d8fb1f051ca6cc7129ba35b9c38aecddd11"
 
 
 def _with_about(op: Operation, **changes: Any) -> Operation:
@@ -249,9 +252,11 @@ def _with_about(op: Operation, **changes: Any) -> Operation:
 
 def test_copy_fields_outside_definition_hash() -> None:
     assert {name: op.definition_hash for name, op in OPERATIONS.items()} == HASHES
-    assert CATALOG_VERSION == VERSION_WITH_WHATSAPP
+    assert CATALOG_VERSION == VERSION_WITH_SHELL
     assert CATALOG_VERSION == catalog_version(tuple(OPERATIONS.values()))
-    before_whatsapp = tuple(op for op in OPERATIONS.values() if not op.name.startswith("whatsapp."))
+    before_shell = tuple(op for op in OPERATIONS.values() if op.name != "shell.run")
+    assert catalog_version(before_shell) == VERSION_WITH_WHATSAPP
+    before_whatsapp = tuple(op for op in before_shell if not op.name.startswith("whatsapp."))
     assert catalog_version(before_whatsapp) == VERSION_WITH_ASK
     before_ask = tuple(op for op in before_whatsapp if op.name != "credential.ask")
     assert catalog_version(before_ask) == VERSION_WITH_FILES_SEARCH
@@ -319,6 +324,7 @@ def test_catalog_copy_must_not_claim() -> None:
         "whatsapp.chats",
         "whatsapp.search",
         "whatsapp.read",
+        "shell.run",
     ]
 
 
@@ -439,7 +445,9 @@ _AVAILABLE = Operation.available
 
 
 def _available_here(op: Operation, os_family: str, interpreter: str | None = None) -> bool:
-    return op.name == "files.search" or _AVAILABLE(op, os_family, interpreter)
+    # shell.run is available only in a hosted sandbox, which these decisions are not about: the
+    # fixtures that name it say, by their host state, whether the host modelled is in one.
+    return op.name in ("files.search", "shell.run") or _AVAILABLE(op, os_family, interpreter)
 
 
 @pytest.mark.parametrize("path", DECIDED_HERE, ids=lambda p: p.stem)

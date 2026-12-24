@@ -42,6 +42,9 @@
     },
     {
       "$ref": "#/$defs/request.whatsapp.read"
+    },
+    {
+      "$ref": "#/$defs/request.shell.run"
     }
   ],
   "$defs": {
@@ -1011,6 +1014,73 @@
         },
         "args": {
           "$ref": "#/$defs/args.whatsapp.read"
+        },
+        "not_after": {
+          "$ref": "#/$defs/not_after"
+        },
+        "caps": {
+          "$ref": "#/$defs/caps"
+        },
+        "min_host_version": {
+          "$ref": "#/$defs/min_host_version"
+        }
+      }
+    },
+    "args.shell.run": {
+      "description": "shell.run: run a shell command in a root's folder. Hosted sandbox only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root",
+        "cmd",
+        "timeout_s"
+      ],
+      "properties": {
+        "root": {
+          "$ref": "#/$defs/root"
+        },
+        "cmd": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        }
+      }
+    },
+    "request.shell.run": {
+      "description": "A request for shell.run.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "dir",
+        "job_id",
+        "op",
+        "args",
+        "not_after"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "dir": {
+          "$ref": "#/$defs/dir",
+          "const": "request"
+        },
+        "job_id": {
+          "$ref": "#/$defs/job_id"
+        },
+        "op": {
+          "$ref": "#/$defs/op_name",
+          "const": "shell.run"
+        },
+        "args": {
+          "$ref": "#/$defs/args.shell.run"
         },
         "not_after": {
           "$ref": "#/$defs/not_after"

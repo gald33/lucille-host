@@ -270,6 +270,51 @@ def not_enabled_op(ctx: Context) -> None:
     expect_refused(ctx, ctx.body("host.sleep", {"n": 1}), "not_enabled")
 
 
+def _not_hosted(ctx: Context) -> None:
+    assert ctx.baseline is not None
+    if ctx.baseline.describe.get("hosted") is True:
+        raise Skipped("the host is in a hosted sandbox, where shell.run exists (decisions/0006)")
+
+
+@scenario
+def shell_run_refused_outside_hosted(ctx: Context) -> None:
+    """shell.run, a well-formed request that would run a command, is refused not_enabled by a
+    host that is not in a hosted sandbox: no process starts, and the policy digest is the
+    baseline's. host.describe does not say `hosted`, and does not list shell.run."""
+    _not_hosted(ctx)
+    assert ctx.baseline is not None
+    check("shell.run" not in ctx.baseline.describe.get("enabled_ops", []), "shell.run is listed")
+    args = {"root": ROOT, "cmd": "echo ran > shell-run-proof.txt", "timeout_s": 5}
+    expect_refused(ctx, ctx.body("shell.run", args), "not_enabled")
+    check(not (ctx.root / "shell-run-proof.txt").exists(), "the command ran")
+
+
+@scenario
+def shell_run_cannot_be_enabled_outside_hosted(ctx: Context) -> None:
+    """`ops enable shell.run` on a host that is not in a hosted sandbox is refused, writes no
+    policy, and `ops list` leaves shell.run out (spec/CLI.md: a hosted-only operation is not
+    listed outside a hosted sandbox)."""
+    _not_hosted(ctx)
+    assert ctx.baseline is not None
+    before = ctx.host.policy_file.read_bytes() if ctx.host.policy_file else None
+    done = ctx.host.cli("ops", "enable", "shell.run", ok=False)
+    check(
+        not any(found.get("type") == "op" and found.get("enabled") for found in done),
+        f"ops enable shell.run wrote an enabled op: {done!r}",
+    )
+    named = ctx.host.policy_file
+    check(
+        (named.read_bytes() if named else None) == before, "ops enable shell.run changed the policy"
+    )
+    listed = [f for f in ctx.host.cli("ops", "list") if f.get("name") == "shell.run"]
+    check(listed == [], f"ops list shows shell.run as {listed!r}")
+    expect_refused(
+        ctx,
+        ctx.body("shell.run", {"root": ROOT, "cmd": "true", "timeout_s": 5}),
+        "not_enabled",
+    )
+
+
 def _extra_key(key: str, value: Any) -> Callable[[Context], None]:
     def run(ctx: Context) -> None:
         body = ctx.body("files.sha256", {"root": ROOT, "path": "hello.txt"}, **{key: value})

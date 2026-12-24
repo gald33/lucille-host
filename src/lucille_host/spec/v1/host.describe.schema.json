@@ -53,6 +53,10 @@
     },
     "policy_digest": {
       "$ref": "#/$defs/policy_digest"
+    },
+    "hosted": {
+      "description": "Present, and true, only when the host runs in a hosted sandbox (decisions/0006); a host anywhere else leaves it out. Where it is present, `shell.run` may be in `enabled_ops`.",
+      "const": true
     }
   },
   "$defs": {

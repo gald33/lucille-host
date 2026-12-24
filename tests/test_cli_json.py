@@ -43,6 +43,7 @@ from lucille_host import (
     connect,
     connecting,
     gate,
+    hosted,
     link,
     owners,
     paths,
@@ -984,6 +985,30 @@ def _ops(w: World) -> dict[str, dict[str, Any]]:
     return {found["name"]: found for found in assert_objects(ran)}
 
 
+def test_a_hosted_only_operation_is_not_listed_or_enabled_outside_a_sandbox(
+    tmp_path: Path,
+    host_env: HostEnv,
+    stack: contextlib.ExitStack,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    w = World(tmp_path, stack, capsys, monkeypatch)
+    w.every_executable()
+    assert "shell.run" not in _ops(w)
+    ran = w.run("--json", "ops", "enable", "shell.run")
+    assert ran.rc != 0
+    refused = assert_objects(ran)[-1]
+    assert (refused["type"], refused["code"]) == ("error", "unavailable")
+    assert "hosted sandbox" in refused["message"]
+    # Nothing was written: the policy still enables host.describe alone.
+    assert not w.dirs.policy_file.exists() or "shell.run" not in w.dirs.policy_file.read_text()
+    # In a sandbox it is listed and enabled like any entry.
+    monkeypatch.setattr(hosted, "is_hosted", lambda read=None: True)
+    assert (_ops(w)["shell.run"]["state"], _ops(w)["shell.run"]["enabled"]) == ("disabled", False)
+    enabled = assert_objects(w.ok("--json", "ops", "enable", "shell.run"))[-1]
+    assert (enabled["state"], enabled["enabled"]) == ("enabled", True)
+
+
 def test_ops_list_json_enabled_and_sends_file_content(
     tmp_path: Path,
     host_env: HostEnv,
@@ -1020,7 +1045,11 @@ def test_ops_list_json_enabled_and_sends_file_content(
         "enabled": False,
     }
     # sends_file_content and diagnostic are booleans from the entry, never from its words.
+    # shell.run, which exists only in a hosted sandbox, is not listed here (spec/CLI.md section 6).
+    assert "shell.run" not in listed
     for name in OPERATIONS:
+        if OPERATIONS[name].hosted_only:
+            continue
         assert listed[name]["sends_file_content"] is (
             name == "files.search" or name.startswith("whatsapp.")
         )

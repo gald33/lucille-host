@@ -54,6 +54,7 @@ CATALOG = (
     "whatsapp.chats",
     "whatsapp.search",
     "whatsapp.read",
+    "shell.run",
 )
 REFUSED_CODES = (
     "unknown_op",

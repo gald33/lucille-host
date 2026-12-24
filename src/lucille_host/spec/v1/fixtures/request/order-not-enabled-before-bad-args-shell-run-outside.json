@@ -1,0 +1,30 @@
+{
+  "description": "shell.run with a timeout_s of 0, on a host that is not in a hosted sandbox: not_enabled (step 7) comes before bad_args (step 8), so nothing about the arguments is said.",
+  "valid": false,
+  "schema_valid": false,
+  "host_state": {
+    "enabled_ops": [
+      "host.describe",
+      "host.sleep",
+      "files.sha256"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "status": "refused",
+      "code": "not_enabled"
+    }
+  },
+  "body": {
+    "v": "lucille.exec/1",
+    "dir": "request",
+    "job_id": "00000000-0000-4000-8000-000000001517",
+    "op": "shell.run",
+    "args": {
+      "root": "docs",
+      "cmd": "ls -la && echo done",
+      "timeout_s": 0
+    },
+    "not_after": 1767229200
+  }
+}

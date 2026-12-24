@@ -40,15 +40,15 @@ backstop ([VERIFYING.md](VERIFYING.md) says what each guard cannot see).
 ## Paragraph 1: what the host can do
 
 **C1.** "lucille-host does only what you switch on, on your computer."
-- Code: `src/lucille_host/ops/__init__.py` (the closed operation set: ten entries in an immutable
-  mapping); `src/lucille_host/_exec.py` (the only place the program may start a process);
+- Code: `src/lucille_host/ops/__init__.py` (the closed operation set: fourteen entries in an immutable
+  mapping, one of them, `shell.run`, hosted-only: see "The one exception" below); `src/lucille_host/_exec.py` (the only place the program may start a process);
   `src/lucille_host/policy.py` (the local policy file; with no file, only `host.describe` is enabled,
   and a new pair starts from that fresh policy, the earlier one set aside unused).
 - Tests: `tests/guards/test_ast_lint.py` (no process-spawning call in the runtime package outside
   `_exec.py`, in the forms the lint lists, and no import there of a module outside the lint's
   allowlist, as the lint resolves imports and the re-exports it follows; with the limit stated under
-  C2); `tests/test_catalog.py` (`test_catalog_entries`: the operation set is exactly ten entries and
-  read-only; `github.read` makes one `GET`, `tests/test_proxy.py`; the `gmail.` operations send only
+  C2); `tests/test_catalog.py` (`test_catalog_entries`: the operation set is exactly these fourteen entries, all
+  read-only but `shell.run`; `github.read` makes one `GET`, `tests/test_proxy.py`; the `gmail.` operations send only
   read-only IMAP commands, `tests/test_gmail.py`); `tests/test_policy.py` (`test_fresh_policy`: only `host.describe` is on after install);
   `tests/test_pair.py` (`test_new_pair_starts_from_fresh_policy`,
   `test_previous_policy_archived_not_applied`: only `host.describe` is on after a new pair, and the
@@ -79,6 +79,28 @@ backstop ([VERIFYING.md](VERIFYING.md) says what each guard cannot see).
   (`test_opening_the_keyring_store_starts_no_process`) opens the keyring store as a real host does, in
   a process of its own with an audit hook and nothing of the tests in it, and finds no process started.
 
+**The one exception to C1 and to "never runs a shell" (2026-12-24).** In a hosted sandbox, a computer
+Lucille runs for a user who has none of their own on, one operation, `shell.run`, runs a shell command
+Lucille wrote ([decisions/0006](decisions/0006-hosted-mode.md)). The claim in [PRIVACY.md](PRIVACY.md) says so,
+and says it exists nowhere else.
+- Code: `src/lucille_host/hosted.py` (the rule: Linux, not uid 0, `/etc/lucille-host/hosted` a regular
+  file of uid 0 that group and others cannot write, in folders of uid 0 that they cannot write, first line
+  `lucille-host-hosted/1`, and the host's own user cannot write it; the path is a constant);
+  `Operation.available` in `src/lucille_host/ops/__init__.py` (a `hosted_only` entry is unavailable
+  outside it, so `policy.effective` drops it, `jobs.check` refuses it `not_enabled`, `host.describe` leaves it
+  out, and `ops enable` and `ops list` in `src/lucille_host/cli.py` refuse and omit it).
+- Tests: `tests/test_hosted.py` (the rule fails closed on each doubt; no environment variable turns it on;
+  outside a sandbox the entry is unavailable, a hand-written policy that names it does not run it, and a
+  request for it is refused `not_enabled` with no process started and the policy digest unchanged; inside
+  one it runs as the spec says); `tests/test_cli_json.py`
+  (`test_a_hosted_only_operation_is_not_listed_or_enabled_outside_a_sandbox`); the conformance scenarios
+  `shell-run-refused-outside-hosted` and `shell-run-cannot-be-enabled-outside-hosted`, through the
+  installed host; `tests/test_hosted_image.py` (the image's marker is root-owned, its user cannot write
+  it, and no layer holds a credential).
+- Limit: a user who is root on their own Linux computer can make the marker there. That user owns the
+  computer, and what the claim protects them from is Lucille, not themselves. That the sandbox contains
+  what runs in it is the sandbox's, a Lucille policy as of 2026-12-24; not proven by this repository.
+
 **C2.** "It can run only the operations built into this release (listed in `src/lucille_host/ops/` and by
 `lucille-host ops list`), and only on folders you add."
 - Code: `src/lucille_host/ops/__init__.py`; the `ops list` and `roots add` verbs in
@@ -97,7 +119,7 @@ backstop ([VERIFYING.md](VERIFYING.md) says what each guard cannot see).
   directory the host may only search, and too many lookups each refused; FIFOs, sockets and devices
   refused; no path through `/proc`; no path into the host's own files, hard links and linked
   folders included); `tests/test_jobs.py` (`test_unheld_root_is_path_outside_root`); invariant "Nothing Lucille sends can widen what the
-  host permits" (conformance scenarios `unknown-op`, `not-enabled-op`, `traversal`, `absolute-path`,
+  host permits" (conformance scenarios `unknown-op`, `not-enabled-op`, `shell-run-refused-outside-hosted`, `traversal`, `absolute-path`,
   `symlink-escape`, `unknown-root`, `oversize-path` (a path of 1025 characters, `bad_args`) and
   `oversize-request` (a request over 16 KiB, `bad_request`): each is refused with its code through the
   installed host, with no
@@ -189,10 +211,19 @@ backstop ([VERIFYING.md](VERIFYING.md) says what each guard cannot see).
   edits the stored hash rather than installing a changed release; that the host sees the two alike is
   read from `policy.effective`, not tested).
 
-**C4.** "It never runs code, a shell or a command line sent by Lucille, and the programs it starts get none
-of its keys and none of your environment variables, except those of `github.read` and the four `gmail.`
-operations: each reads a credential you saved for it, and gets `HOME` (macOS) or
-`DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` (Linux), which the keyring needs."
+**C4.** "It never runs code, a shell or a command line sent by Lucille, except in a hosted sandbox: a computer
+Lucille runs for you, never your own, where the operation `shell.run` runs a shell command Lucille sends. It
+exists only there: the host is in a hosted sandbox only where a file that only root can make says so, and on
+any other computer no request can add, enable or run it. The programs it starts get none of its keys and none
+of your environment variables, except those of `github.read` and the four `gmail.` operations: each reads a
+credential you saved for it, and gets `HOME` (macOS) or `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR`
+(Linux), which the keyring needs; and `shell.run`, which gets `HOME`."
+- The exception is the one under C1 above: its code and tests are named there. In a hosted sandbox
+  `shell.run`'s `cmd` is one argv element after `--` of `/bin/bash --noprofile --norc -c`
+  (`tests/test_hosted.py`: `test_a_command_that_starts_with_a_dash_is_a_command_not_an_option`), its
+  environment is `PATH`, `LANG`, `LC_ALL` and `HOME` (`test_its_environment_is_the_hosts_fixed_one`), and
+  it is killed at its limit (`test_the_time_limit_is_the_requests_own`). On any other computer the rest
+  of this item holds without exception.
 - Code: `src/lucille_host/_exec.py` (argv only, `shell=False`, the environment `CHILD_ENV` and nothing
   else, stdin `/dev/null`, each child in its own session); the catalog's argv templates in
   `src/lucille_host/ops/__init__.py` (an absolute executable; each string from a request after `--`, as

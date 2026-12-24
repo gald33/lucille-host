@@ -49,7 +49,8 @@ A small Python program a user installs on their own computer.
 
 The host:
 - runs no LLM and opens no listening port;
-- never runs code or a command line sent by Lucille;
+- never runs code or a command line sent by Lucille, except `shell.run` in a hosted sandbox, an operation that
+  exists nowhere else ([0006](0006-hosted-mode.md));
 - holds one long-lived credential toward Lucille, its side of the pair. It also keeps a local HMAC key for
   the policy digest, which never leaves the computer, and generates a throwaway signing key per client.
   It also keeps, in a share store of its own, the keys of the rooms it accepted. They can be recovered
