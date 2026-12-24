@@ -504,6 +504,7 @@ change ([§21](#21-versioning)).
 | `whatsapp.chats` | `{root, query, limit}` | The chats in the WhatsApp Mac app's database, newest first; only `root` is required. `root` is a folder alias whose folder holds the app's `ChatStorage.sqlite` (the app's shared container, `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared` on a Mac, which the user adds as any folder). `query` is 1 to 128 characters of any character but U+0000, matched within a chat's name, ignoring ASCII case; `limit` is an integer from 1 to 200 (50 when not given). The host reads a private copy of the database and its log, never the app's files and never WhatsApp's servers. Its reply carries each chat's id, name, kind, last message's date and unread count, never the phone number or WhatsApp id behind a chat (a name may still hold a number). |
 | `whatsapp.search` | `{root, query, chat, since, before, limit}` | The newest text and link messages whose text contains `query` (a caption is never searched), in every chat or in `chat`; `root` and `query` are required. `query` is 1 to 256 characters of any character but U+0000, taken literally, ignoring ASCII case; `chat` is a chat's id as `whatsapp.chats` gives it, an integer from 1 to 2^31 − 1; `since` and `before` are dates, `YYYY-MM-DD`, UTC; `limit` is an integer from 1 to 50 (20 when not given). Its reply carries each message's chat, date, sender's name in a group, and its text, cut at 4 KiB. |
 | `whatsapp.read` | `{root, chat, before_id, limit}` | The latest messages of one chat, oldest first; `root` and `chat` are required. `before_id`, a message's id in that chat, asks for the messages before it (the next page back); `limit` is an integer from 1 to 200 (50 when not given). Its reply carries the chat and each message as `whatsapp.search`'s, and whether older messages remain. |
+| `shell.run` | `{root, cmd, timeout_s}` | **Hosted mode only** (below). Runs the shell command `cmd` in the folder `root` names, as the host's own user. `root` is a folder alias; `cmd` is a string of 1 to 1024 characters with no U+0000; `timeout_s` is an integer from 1 to 300, the command's time limit in seconds. All three are required. The host runs `/bin/bash --noprofile --norc -c -- <cmd>`, with the host's fixed environment (`PATH=/usr/bin:/bin`, the C locale, and `HOME`), standard input `/dev/null`, its own process group, and the output rules of [§13](#13-strings-numbers-sizes-and-output). The command is not confined to `root`: `root` is where it starts. A command killed at its limit is `failed` with `timeout`, as for any operation. Its reply carries the command's output and exit code. Outside hosted mode the host refuses it `not_enabled`. |
 
 - **`github.read`'s paths.** `path` is `/user`, `/user/repos`, `/search/issues`, or, under
   `/repos/{owner}/{repo}`, the repository itself, `/issues`, `/issues/{number}`, `/issues/{number}/comments`,
@@ -550,6 +551,19 @@ change ([§21](#21-versioning)).
 - **Rule whatsapp-args.** Beyond the schema, the host refuses a WhatsApp operation `bad_args` when any of
   its arguments holds a control character (U+0000 to U+001F, or U+007F), or when `since` or `before` is a
   date that does not exist.
+- **Hosted mode and `shell.run`.** Every operation above but `shell.run` runs a program the catalog names with
+  values from the request after `--`; none runs a command line the request wrote. `shell.run` is the one that
+  does, so it exists only where the host is in a **hosted sandbox**: a computer Lucille runs and throws away,
+  never a user's own. The host is in one only when `/etc/lucille-host/hosted` is a regular file of uid 0 that
+  neither group nor others can write, in folders of uid 0 that neither can write, whose first line is
+  `lucille-host-hosted/1`, on Linux, while the host runs as a user that cannot write it. The path is fixed:
+  no request field, policy field, option or environment variable names it or turns the mode on. Anywhere
+  else `shell.run` is unavailable: the local policy cannot enable it, and the host refuses a request for it
+  `not_enabled`, before anything starts, whatever its arguments (so `bad_args` for it is decided only in
+  hosted mode), and leaves it out of `enabled_ops`. A hosted host that has the policy enable it runs it as
+  any operation. [decisions/0006](../decisions/0006-hosted-mode.md) gives the threat model. Lucille sends
+  `shell.run` only to a host whose `host.describe` says `hosted` and lists it, and with `min_host_version`
+  set to the first release that has it.
 - A **folder alias** (`root`) is a name the host's local policy maps to a folder: 1 to 32 characters matching
   `^[a-z][a-z0-9_-]{0,31}$`. A request never carries a folder's path.
 - An argument that breaks its operation's schema (an extra key, a missing key, a wrong type, a value out of
@@ -851,6 +865,7 @@ closed v1 schema allows none.
 | `enabled_ops` | the names of the operations the local policy enables, at most 64, none twice |
 | `root_aliases` | the folder aliases the local policy holds, at most 64, none twice; never paths |
 | `policy_digest` | as in the reply |
+| `hosted` | optional: `true`, present only when the host is in a hosted sandbox ([§10](#10-requests), "Hosted mode"). A host that is not leaves the key out, so its document is the one it always wrote. |
 
 ## 12. Which refusal wins
 
@@ -1166,7 +1181,7 @@ It is a test state, not a host's defaults:
 |---|---|
 | `received_at` | When the host read the request (2026-01-01T00:00:00Z). "Now", for `expired` and `not-after-range`. |
 | `host_version` | The host's version, for `min_host_version`. |
-| `enabled_ops` | The operations its local policy enables. |
+| `enabled_ops` | The operations its local policy enables. All of the catalog's, `shell.run` included: the state models a host in a hosted sandbox, and a fixture about a host that is not overrides the key without `shell.run`. |
 | `roots` | The folder aliases its local policy holds. |
 | `resolves_outside_root` | Paths whose realpath leaves their root, as a symbolic link out of it would. |
 | `paused` | Whether the pause flag is set. |

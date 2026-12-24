@@ -729,7 +729,9 @@ def test_the_abilities_menu_says_the_cores_words() -> None:
     listed = {
         name: op.about
         for name, op in OPERATIONS.items()
-        if not op.about.diagnostic and name not in {"host.describe", "credential.ask"}
+        if not op.about.diagnostic
+        and not op.hosted_only  # `ops list` leaves it out where the host is not hosted
+        and name not in {"host.describe", "credential.ask"}
     }
     assert set(listed) == {
         "files.sha256",

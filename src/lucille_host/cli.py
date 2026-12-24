@@ -103,6 +103,7 @@ from lucille_host import (
     connect,
     connecting,
     gate,
+    hosted,
     link,
     loop,
     mounts,
@@ -968,7 +969,11 @@ def _op(name: str, current: policy.Policy, family: str) -> dict[str, Any]:
         "diagnostic": op.about.diagnostic,
     }
     if state == "unavailable":
-        found["missing_executable"] = op.executable(family)
+        # What an entry that exists only in a hosted sandbox (decisions/0006) lacks, on a computer
+        # that is not one, is its marker, not a program.
+        found["missing_executable"] = (
+            hosted.MARKER if op.hosted_only and not hosted.is_hosted() else op.executable(family)
+        )
     return found
 
 
@@ -977,6 +982,11 @@ def _ops(args: argparse.Namespace, dirs: paths.Dirs, out: _Out) -> None:
     current = _load(dirs)
     if args.ops_verb == "list":
         for name in OPERATIONS:
+            # An entry that exists only in a hosted sandbox is not listed on a computer that is
+            # not one: nothing about it can be switched here, and an app that reads this list
+            # (the Mac app) never learns of it (spec/CLI.md section 6, `op`).
+            if OPERATIONS[name].hosted_only and not hosted.is_hosted():
+                continue
             found = _op(name, current, family)
             if found["state"] == "disabled_by_upgrade":
                 state = (
@@ -1002,6 +1012,10 @@ def _ops(args: argparse.Namespace, dirs: paths.Dirs, out: _Out) -> None:
         op = OPERATIONS.get(name)
         if op is None:
             raise _Refused("not_in_catalog", f"{name} is not in this release's catalog")
+        if op.hosted_only and not hosted.is_hosted():
+            raise _Refused(
+                "unavailable", f"{name} cannot run here: it runs only in a hosted sandbox"
+            )
         if not op.available(family):
             raise _Refused(
                 "unavailable", f"{name} cannot run here: {op.executable(family)} is missing"

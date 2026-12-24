@@ -13,10 +13,13 @@ that this repository cannot prove.
 > lucille-host does only what you switch on, on your computer. It can run only the operations built into
 > this release (listed in `src/lucille_host/ops/` and by `lucille-host ops list`), and only on folders
 > you add. Nothing Lucille sends can add an operation, add a folder, or loosen a limit. It never runs code,
-> a shell or a command line sent by Lucille, and the programs it starts get none of its keys and none of
+> a shell or a command line sent by Lucille, except in a hosted sandbox: a computer Lucille runs for you,
+> never your own, where the operation `shell.run` runs a shell command Lucille sends. It exists only there:
+> the host is in a hosted sandbox only where a file that only root can make says so, and on any other
+> computer no request can add, enable or run it. The programs it starts get none of its keys and none of
 > your environment variables, except those of `github.read` and the four `gmail.` operations: each reads
 > a credential you saved for it, and gets `HOME` (macOS) or `DBUS_SESSION_BUS_ADDRESS` and
-> `XDG_RUNTIME_DIR` (Linux), which the keyring needs.
+> `XDG_RUNTIME_DIR` (Linux), which the keyring needs; and `shell.run`, which gets `HOME`.
 >
 > Any file no enabled operation reads stays on your computer. So do your passwords, keys and browser
 > sessions, unless they are inside a file an enabled operation reads.

@@ -1,0 +1,58 @@
+# The hosted Capsule image
+
+`lucille-host` in a **hosted sandbox**: a Linux container that Lucille runs for a user who has no computer of
+their own switched on. To Lucille it is one more paired computer. It differs from the host on a user's own
+computer in one way: it offers `shell.run`, which runs a shell command Lucille sends. Read
+[decisions/0006](../decisions/0006-hosted-mode.md) first: that operation is safe only in a sandbox, and this
+image is not one by itself.
+
+## Build
+
+From the repository root, so the host is installed from this source and its locked dependencies:
+
+    docker build -f hosted/Dockerfile -t lucille-host-hosted .
+
+The base is Debian 12 slim, by digest. `uv sync --locked` installs the host and what `uv.lock` pins into
+`/opt/lucille-host`. Nothing secret is in the image: no pair secret, no token, no credential.
+`tests/test_hosted_image.py` builds it (when Docker is available), runs it, and looks in every layer.
+
+## What is in it
+
+| | |
+|---|---|
+| User | `lucille`, uid 10001, home `/home/lucille`. The host refuses uid 0. |
+| Marker | `/etc/lucille-host/hosted`, root-owned, mode 0644, in a root-owned 0755 folder. It is what makes the host hosted ([hosted.py](../src/lucille_host/hosted.py)). The user cannot write it. |
+| Folder | `/home/lucille/work`, the root alias `work`. |
+| Policy | Enabled on every start by the entrypoint: `host.describe`, `files.sha256` and `shell.run`, on `work` alone. |
+| Tools | bash and the coreutils, `git`, `curl`, `less`, `python3`, `ca-certificates`. `PATH` for a command is `/usr/bin:/bin`. |
+| Entry | `lucille-host run`, after the policy step. |
+
+## Run it
+
+    docker run --init --rm -it lucille-host-hosted lucille-host --version
+    docker run --init -d --name capsule -v capsule-home:/home/lucille lucille-host-hosted
+
+The first container for a user pairs, as a computer without a keyring does, keeping the pair in files:
+
+    docker exec -it capsule lucille-host pair begin --store-file
+
+The pair and the policy live in `/home/lucille`, so a provisioner keeps that folder on the user's volume.
+The marker does not: it is in the image's `/etc`, so a volume alone never makes a host hosted.
+
+## What the provisioner must do (Lucille policy as of 2026-12-24; not proven by this repository)
+
+The host cannot make itself a sandbox. For `shell.run` to be safe, whoever starts this image must:
+
+- run it under gVisor (`runsc`) or a stronger boundary, never as a privileged container, with no host
+  mounts and no Docker socket;
+- keep Lucille's own credentials and private network out of it, and allow only the network the design
+  names (an allowlisting, logging proxy that blocks private ranges, cloud metadata and Lucille's servers);
+- cap CPU, memory, processes and disk with the sandbox's own limits: the host limits only wall-clock time
+  and output;
+- give each user their own container and volume, never shared;
+- never mount the marker, or a file at that path, from outside the image.
+
+## Not here
+
+`files.read`, `files.write` and `files.list` (`shell.run` covers them for now), a browser and its live view,
+and anything that makes the container start on demand: those are the provisioner's and later items.
