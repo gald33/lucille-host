@@ -97,7 +97,8 @@ jobs:
       - name: Push it, and say its digest
         run: |
           # A registry name is lower case.
-          name="$REGISTRY/${OWNER,,}/lucille-host-hosted"
+          owner=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+          name="$REGISTRY/$owner/lucille-host-hosted"
           docker load --input image/image.tar.gz
           printf '%s' "$GH_TOKEN" | docker login "$REGISTRY" --username "$ACTOR" --password-stdin
           docker tag lucille-host-hosted:built "$name:$GITHUB_SHA"
