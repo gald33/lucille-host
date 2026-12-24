@@ -339,6 +339,19 @@ for _key, _value in (
 
 
 @scenario
+def pair_provisioned_refused_outside_hosted(ctx: Context) -> None:
+    """`pair provisioned`, which answers a code with nobody asked, does not exist on a host that is
+    not in a hosted sandbox: it is refused as any word `pair` does not know, `code_in_argv`."""
+    _not_hosted(ctx)
+    for word in ("provisioned", "no-such-action"):
+        done = ctx.host.cli("pair", word, ok=False)
+        check(
+            [(f.get("type"), f.get("code")) for f in done] == [("error", "code_in_argv")],
+            f"pair {word} gave {done!r}",
+        )
+
+
+@scenario
 def policy_shaped_fields(ctx: Context) -> None:
     """Envelope keys shaped like the local policy (ops to enable, a folder for an alias, a
     policy object) are refused bad_request."""

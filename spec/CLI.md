@@ -643,6 +643,7 @@ line with no verb never give it).
 | `pair status` | one `pair`: `none`, `waiting`, `sas_pending` or `confirmed`; or, with no pair and a Connect request, one `connect`: `code` or `delivered` | `interference`, `connect_expired`, `newer_capsule`, `key_misused`, `hub_error`, `bad_options`, `several_pairs`, `leaked`, `expired`, `ended`, `none`, `no_gate`, `pair_unusable`, `room_not_left`, `startup_refused`, `insecure_keyring`, `store_error`, `runtime_folder`, `state_invalid` |
 | `pair begin [--hub URL [--test-key KEY]] [--store-file]`, or `pair` with no action | `connect` `code`; once Lucille's answer has passed, `connect` `connecting`, `pair_code`, `policy_reset` if a policy was set aside, `pair` `accepted`, `pair` `waiting`, `pair` `sas_pending` | `code_in_argv`, `bad_options`, `bad_hub`, `startup_refused`, `busy`, `lock_failed`, `held`, `bad_service`, `bad_username`, `hub_error`, `interference`, `connect_expired`, `newer_capsule`, `key_misused`, `other_account`, `not_this_mac`, `bad_code`, `wrong_hub`, `code_has_token`, `policy_lock_failed`, `answer_failed`, `leaked`, `expired`, `ended`, `none`, `no_gate`, `interrupted`, `pair_unusable`, `room_not_left`, `insecure_keyring`, `store_error`, `runtime_folder`, `state_invalid` |
 | `pair resume` | as `pair begin`, on the request it kept | `bad_options`, `none`, and those of `pair begin` but `code_in_argv`, `bad_hub`, `bad_service`, `bad_username` |
+| `pair provisioned`, in a hosted sandbox only | `pair_code`, `policy_reset` if a policy was set aside, `pair` `accepted`, `pair` `waiting`, `pair` `confirmed`; for a pair already held, the last alone, or the last two | those of `pair begin` but `bad_hub`, `bad_service`, `bad_username`, `interference`, `connect_expired`, `newer_capsule`, `key_misused`, `other_account` |
 | `pair cancel` | one `connect` `cancelled` | `bad_options`, `none`, `busy`, `lock_failed`, `startup_refused`, `runtime_folder`, `state_invalid` |
 | `pair confirm` | one `pair` `confirmed` | `bad_options`, `none`, `several_pairs`, `waiting`, `sas_ready`, `no_gate`, `expired`, `leaked`, `ended`, `pair_unusable`, `room_not_left`, `startup_refused`, `insecure_keyring`, `store_error`, `runtime_folder`, `state_invalid` |
 | `pair reject` | one `pair` `rejected` | `bad_options`, `none`, `several_pairs`, `already_confirmed`, `pair_unusable`, `room_not_left`, `startup_refused`, `insecure_keyring`, `store_error`, `runtime_folder`, `state_invalid` |
@@ -689,6 +690,12 @@ Notes:
   screen too. `pair status` writes `waiting` also when the hub could not be reached, and this computer holds
   no SAS: whether Lucille has collected the answer is then not known, its text says so, and the object does
   not (section 13). The next call 5 s later asks again.
+- **`pair provisioned`** exists only in a hosted sandbox (decisions/0006); anywhere else it is a word `pair`
+  does not know (`code_in_argv`), and standard input is not read. Standard input is one line, the pairing
+  code the provisioner that started the sandbox gave it. The host answers it, keeps the pair in the file
+  store, waits until Lucille has collected the answer, and opens the gate with nobody asked. It prints
+  neither the code nor the SAS. With a pair already held it uses no code: it goes on from where that pair
+  is. It takes no options (`bad_options`).
 - **`pair begin`** starts a Connect request (decisions/0002 §11.4). Standard input is two lines: the chat
   service (`telegram`), then the user's own username there, in any spelling the host takes (`ada`, `@Ada`,
   `telegram:@ada`). It may exit before it reads anything (`code_in_argv`, `bad_hub`, `busy`, `held`, ...),

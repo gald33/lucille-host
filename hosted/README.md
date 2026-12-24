@@ -32,9 +32,14 @@ The base is Debian 12 slim, by digest. `uv sync --locked` installs the host and 
     docker run --init --rm -it lucille-host-hosted lucille-host --version
     docker run --init -d --name capsule -v capsule-home:/home/lucille lucille-host-hosted
 
-The first container for a user pairs, as a computer without a keyring does, keeping the pair in files:
+The first container for a user pairs with nobody there: the provisioner passes the pairing code Lucille made
+in the environment, by name, so that it is in no command line, and the entrypoint hands it to
+`lucille-host pair provisioned` (decisions/0006 §7). A later start ignores it.
 
-    docker exec -it capsule lucille-host pair begin --store-file
+    LUCILLE_HOST_PAIR_CODE=... docker run --init -d --name capsule -e LUCILLE_HOST_PAIR_CODE \
+        -v capsule-home:/home/lucille lucille-host-hosted
+
+If the code cannot be answered (it is wrong, spent or expired), the container stops with an error.
 
 The pair and the policy live in `/home/lucille`, so a provisioner keeps that folder on the user's volume.
 The marker does not: it is in the image's `/etc`, so a volume alone never makes a host hosted.

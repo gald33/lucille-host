@@ -7,11 +7,23 @@
 # (decisions/0001, "Local policy and upgrades"). Enabling is idempotent.
 #
 # It enables three operations and no others, on one folder, `work`: host.describe (always on),
-# files.sha256 and shell.run. It reads no argument but the host's own, and holds no secret.
+# files.sha256 and shell.run.
+#
+# On the first start, the provisioner gives the pairing code in LUCILLE_HOST_PAIR_CODE. It goes to the
+# host on standard input, never as an argument, and is gone from the environment before the host
+# serves (decisions/0006, "Pairing with nobody there"). It comes before the policy: a new pair starts
+# from the fresh one. A sandbox that already holds its pair ignores the code.
 set -eu
 
 host=/opt/lucille-host/bin/lucille-host
 work="$HOME/work"
+code="${LUCILLE_HOST_PAIR_CODE:-}"
+unset LUCILLE_HOST_PAIR_CODE
+
+if [ -n "$code" ] && [ "${1:-}" = run ]; then
+    printf '%s\n' "$code" | "$host" pair provisioned
+fi
+unset code
 
 mkdir -p "$work"
 if ! "$host" --json roots list | grep -q '"alias": *"work"'; then

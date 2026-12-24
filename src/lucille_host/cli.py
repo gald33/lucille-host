@@ -133,6 +133,8 @@ from lucille_host.ops import (
 PAIR_ACTIONS: Final = ("status", "confirm", "reject")
 # The actions of a Connect request from Lucille's chat (decisions/0002 §11.4).
 CONNECT_ACTIONS: Final = ("begin", "resume", "cancel")
+# In a hosted sandbox only (decisions/0006): anywhere else it is a word `pair` does not know.
+PROVISIONED_ACTION: Final = "provisioned"
 # In the state folder: held by ``pair begin``, ``pair resume`` and ``pair cancel`` until each
 # returns.
 PAIR_LOCK: Final = ".pair.lock"
@@ -1351,6 +1353,9 @@ def _pair(args: argparse.Namespace, dirs: paths.Dirs, out: _Out) -> None:
     if args.action in PAIR_ACTIONS:
         _pair_action(args, dirs, out)
         return
+    if args.action == PROVISIONED_ACTION and hosted.is_hosted():
+        _pair_provisioned(args, dirs, out)
+        return
     # Anything else may be a pairing code someone was told to paste: it is never taken, and never
     # repeated.
     raise _Refused(
@@ -1408,12 +1413,14 @@ def _answered(
     current: host_state.HostConfig,
     out: _Out,
     *,
-    nonce: bytes,
+    nonce: bytes | None,
     ask: bool,
     answered: Callable[[], None] | None = None,
 ) -> None:
     """Answer a code the host has checked, delivered for the request whose nonce is ``nonce``,
-    wait for Lucille to collect the answer, show the SAS, and ask about it when ``ask``.
+    wait for Lucille to collect the answer, show the SAS, and ask about it when ``ask``. With no
+    ``nonce`` the code is a provisioner's (:func:`_pair_provisioned`), and this returns once
+    it is answered.
     ``answered``, when given, is called once the answer was tried, whatever came of it."""
     note = link.sanitize(code.note)
     out.say(
@@ -1454,6 +1461,8 @@ def _answered(
     out.say(
         f"accepted: pair {name}", "pair", state="accepted", name=name, clock_skewed=session.skewed
     )
+    if nonce is None:
+        return
     out.say(
         "waiting: for Lucille to collect this computer's answer", "pair", state="waiting", name=name
     )
@@ -1487,9 +1496,49 @@ def _answered(
         ) from None
 
 
+def _pair_provisioned(args: argparse.Namespace, dirs: paths.Dirs, out: _Out) -> None:
+    """``pair provisioned``, in a hosted sandbox only (decisions/0006): answer the pairing code on
+    standard input, which the provisioner that started this sandbox put there, wait for Lucille to
+    collect the answer, and open the gate with nobody asked. A pair already held is taken up where
+    it is, and the code is neither used nor looked at, so a sandbox may be started again at any
+    point. The pair is kept in the file store: a sandbox has no keyring. The SAS is not printed:
+    nobody is there to compare it, and what this writes is the sandbox's log."""
+    if args.hub is not None or args.test_key is not None or args.store_file:
+        raise _Refused("bad_options", "`pair provisioned` takes no options")
+    entry = sys.stdin.readline(_PROVISIONED_CODE_MAX + 1).strip()
+    host_state.startup_checks()
+    wanted = host_state.HostConfig(store="file")
+    lock = paths.ensure_dir(dirs.state) / PAIR_LOCK
+    with loop.one_at_a_time(lock, ALREADY_PAIRING, "`pair`"):
+        session = link.open_session(dirs, wanted, say=_say, warn=_warn)
+        name = session.current()
+        if name is None:
+            if not entry or len(entry) > _PROVISIONED_CODE_MAX:
+                raise _Refused("bad_code", "no pairing code was given on standard input")
+            session, opened, current = _pairing_session(dirs, wanted)
+            code = session.check_code(entry, wanted)
+            _answered(session, code, dirs, wanted, opened, current, out, nonce=None, ask=False)
+            name = code.name
+            # Answered in the file store, whatever store the profile was looked in first.
+            session = link.open_session(dirs, wanted, say=_say, warn=_warn)
+        found = session.gate(name)
+        if found is None or found.opened_at is None:
+            out.say(
+                "waiting: for Lucille to collect this computer's answer",
+                "pair",
+                state="waiting",
+                name=name,
+            )
+            session.wait(name)
+            session.open_provisioned(name)
+        out.say(f"confirmed: pair {name}, by its provisioner", "pair", state="confirmed", name=name)
+
+
 # --- Connect from Lucille's chat (decisions/0002 §11.4) -------------------------------------------
 
 _SERVICE_NAMES: Final = MappingProxyType({"telegram": "Telegram"})
+# More than any pairing code the library makes, in characters.
+_PROVISIONED_CODE_MAX: Final = 4096
 # How every pairing code the library makes begins.
 _PAIRING_CODE_PREFIX: Final = "swbp1_"
 PASTE_IS_GONE: Final = (

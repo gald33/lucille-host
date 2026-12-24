@@ -139,6 +139,15 @@ def test_the_entrypoint_enables_three_operations_and_one_folder_only() -> None:
     assert os.access(ENTRYPOINT, os.X_OK)
 
 
+def test_the_entrypoint_pairs_before_the_policy_and_never_puts_the_code_in_an_argument() -> None:
+    text = ENTRYPOINT.read_text(encoding="utf-8")
+    assert text.index("unset LUCILLE_HOST_PAIR_CODE") < text.index("pair provisioned")
+    # A new pair starts from the fresh policy, so enabling anything before it would be undone.
+    assert text.index("pair provisioned") < text.index("ops enable")
+    assert """printf '%s\\n' "$code" | "$host" pair provisioned""" in text
+    assert text.count("$code") == 2
+
+
 # --- the image, where Docker answers -------------------------------------------------------------
 
 
@@ -239,6 +248,22 @@ def test_the_policy_the_entrypoint_writes_is_three_operations_on_one_folder(imag
     ]
     roots = [json.loads(line) for line in _run(image, "--json", "roots", "list").splitlines()]
     assert [r["alias"] for r in roots if r.get("type") == "root"] == ["work"]
+
+
+def test_the_entrypoint_gives_the_code_on_standard_input_and_stops_where_it_fails(
+    image: str,
+) -> None:
+    """A code nothing can be made of: the container stops, serves nothing, and repeats no code."""
+    code = "swbp1_" + "synthetic" * 4
+    done = _docker("run", "--rm", "-e", f"LUCILLE_HOST_PAIR_CODE={code}", image, timeout=120)
+    said = (done.stdout + done.stderr).decode(errors="replace")
+    assert done.returncode != 0, said
+    assert code not in said and "running:" not in said
+    # Only `run` pairs: any other verb leaves the code alone.
+    done = _docker(
+        "run", "--rm", "-e", f"LUCILLE_HOST_PAIR_CODE={code}", image, "--version", timeout=120
+    )
+    assert done.returncode == 0, done.stderr.decode(errors="replace")
 
 
 def _layers(tag: str) -> Iterator[tuple[str, bytes]]:

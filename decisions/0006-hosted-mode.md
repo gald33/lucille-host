@@ -131,3 +131,31 @@ The AST lint is unchanged: the host starts a process only in `_exec.py`, and `sh
   limit (cgroups) can cap it, and the image README says the provisioner should.
 - Whether the browser and its live view are operations of this host (Lucille's plan treats them as later).
 - How a hosted host is told it was moved to another sandbox: its pair is Lucille's to end and remake.
+
+## 7. Pairing with nobody there
+
+On a user's own computer two things protect a pairing: the host answers only a code delivered for a Connect
+request it made (0002 §11.4), and a person compares the SAS on both screens (0001, "Pairing"). A hosted
+sandbox has no person and no chat. It is started for one user by the party it is about to pair with, and that
+party's provisioner hands it the code.
+
+- **`pair provisioned`**, in hosted mode only, reads one pairing code on standard input, answers it, waits for
+  Lucille to collect the answer, and opens the gate. Outside hosted mode it is a word `pair` does not know.
+  The two calls that skip the nonce and the person (`Session.accept` with no nonce,
+  `Session.open_provisioned`) check hosted mode themselves, so no other caller can skip either.
+- **What replaces the comparison.** The SAS catches somebody between the two sides of a code. Here the code
+  never crosses a channel the user sees or an attacker is offered: Lucille's backend gives it to the
+  provisioner, which puts it in the sandbox (Lucille policy as of 2026-12-24; not proven by this repository).
+  Whoever can read it there runs the machine, and can read the pair itself. The hub check, the refusal of a
+  code that carries a token, and Switchboard's single use of a code all still apply.
+- **What it does not protect.** A provisioner that hands over somebody else's code pairs the sandbox with them.
+  That is the provisioner's to get right; nothing of the user's is in a sandbox that has not paired yet.
+- **The code's way in.** The image's entrypoint takes `LUCILLE_HOST_PAIR_CODE` from its environment, removes it,
+  and passes it on standard input, never as an argument. The host reads no such variable. The code is spent
+  once answered. The container's settings, and its init process when it has one, keep the variable, so whoever
+  can inspect the container, and a command run in it, can read a spent code.
+- **Starting again.** A sandbox that holds its pair ignores the code, and one stopped between answering and
+  opening the gate goes on from there. The entrypoint pairs first and writes the policy after, because a
+  new pair starts from the fresh policy.
+- **The log.** The SAS and the code are printed nowhere: standard output is the sandbox's log. The audit log
+  says `provisioned`, beside `accepted` and `gate_opened`.
