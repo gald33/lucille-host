@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -234,6 +235,18 @@ def test_the_time_limit_is_the_requests_own(hosted_ctx: Any) -> None:
     assert SHELL.timeout({"root": "work", "cmd": "x", "timeout_s": MAX_TIMEOUT_S}) == MAX_TIMEOUT_S
     reply = _run(hosted_ctx, "sleep 30", timeout_s=1)
     assert (reply["status"], reply["code"]) == ("failed", "timeout")
+
+
+@linux_only
+def test_a_detached_program_outlives_the_time_limit(hosted_ctx: Any) -> None:
+    # THREAT_MODEL.md, CLAIMS.md C19, decisions/0006: only stopping the container ends it.
+    folder = Path(_run(hosted_ctx, "pwd")["stdout"].strip())
+    cmd = "setsid bash -c 'sleep 2; echo alive > survived' & sleep 30"
+    assert _run(hosted_ctx, cmd, timeout_s=1)["code"] == "timeout"
+    deadline = time.monotonic() + 20
+    while not (folder / "survived").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert (folder / "survived").exists()
 
 
 @linux_only

@@ -58,9 +58,12 @@ backed it was that the host runs as the user, on the user's own machine, among t
 sessions. `shell.run` is exactly the operation that makes a request into code, so what protects the user is
 no longer the operation but where it runs.
 
-**What `shell.run` lets Lucille do.** Anything the host's user can do inside the container, within the
-time and output limits: read and write the folders that user can reach, run any program the image holds,
+**What `shell.run` lets Lucille do.** Anything the host's user can do inside the container: read and write the folders that user can reach, run any program the image holds,
 reach whatever the network allows. It does not widen what a root-owned file or another user's file protects.
+The output limits hold. The time limit bounds the command and its process group, not everything it starts: a
+program that detaches itself (`setsid`) runs on after the timeout, a kill or a drain, until the container is
+stopped (`tests/test_hosted.py`: `test_a_detached_program_outlives_the_time_limit`). So what bounds the work
+of a hosted computer is its container: its CPU, memory and process limits, and being stopped.
 
 **Who may ask.** Only Lucille, over the pair, in a work room, as for every operation (0001, "Transport").
 This record changes who may ask for nothing. A malicious or compromised Lucille, or anyone who holds the
@@ -80,10 +83,14 @@ same party can run none, which is why the mode must not be reachable there.
 | Mixing: a hosted volume mounted on a user's computer | The marker is in the image's `/etc`, not on the volume, so a volume alone does not make a host hosted | |
 
 **What still holds for a hosted host.** It never runs anything outside its catalog; `cmd` is data for the one
-entry, in one argument after `--`, never spliced into another argv; no other argument reaches a shell. Its
-child gets none of the host's keys and only `HOME` from its environment; its output is redacted (a token's
-shape) and capped; it is killed with its whole process group on timeout, kill or drain. A command can still
-write anything the host's user can write, including the host's own state under `$HOME`; `shell.run` takes
+entry, in one argument after `--`, never spliced into another argv; no other argument reaches a shell. The
+host hands its child none of its keys, and only `HOME` from its environment; its output is redacted (a token's
+shape) and capped; it is killed with its whole process group on timeout, kill or drain (a program that left the group
+is not). A command can still read and write anything the host's user can, including the host's own state under
+`$HOME`, **and the pair's secret, which `--store-file` keeps there in a file of that same user (mode 0600)**.
+So any command, and any package or script it runs, can read the secret and take it out of the sandbox; whoever
+holds it can answer as this hosted computer until Lucille ends the pair. It is this one sandbox's pair and
+opens nothing else; `shell.run` takes
 `root` for its working folder and does not confine the command to it. A hosted computer therefore must
 treat everything in the container as reachable by Lucille. That is what the sandbox is for, and what the
 claims below now say.
