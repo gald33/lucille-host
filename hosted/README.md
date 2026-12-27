@@ -35,6 +35,9 @@ The base is Debian 12 slim, by digest. `uv sync --locked` installs the host and 
 The first container for a user pairs, as a computer without a keyring does, keeping the pair in files:
 
     docker exec -it capsule lucille-host pair begin --store-file
+    docker restart capsule
+
+A new pair resets the policy, and the entrypoint enables `shell.run` when it starts: hence the restart.
 
 The pair and the policy live in `/home/lucille`, so a provisioner keeps that folder on the user's volume.
 The marker does not: it is in the image's `/etc`, so a volume alone never makes a host hosted.
@@ -43,12 +46,16 @@ The marker does not: it is in the image's `/etc`, so a volume alone never makes 
 
 The host cannot make itself a sandbox. For `shell.run` to be safe, whoever starts this image must:
 
-- run it under gVisor (`runsc`) or a stronger boundary, never as a privileged container, with no host
-  mounts and no Docker socket;
+- run it under gVisor (`runsc`) or a stronger boundary, never as a privileged container, with every
+  capability dropped (`--cap-drop ALL`), `no-new-privileges`, no host mounts and no Docker socket;
 - keep Lucille's own credentials and private network out of it, and allow only the network the design
-  names (an allowlisting, logging proxy that blocks private ranges, cloud metadata and Lucille's servers);
-- cap CPU, memory, processes and disk with the sandbox's own limits: the host limits only wall-clock time
-  and output;
+  names (an allowlisting, logging proxy that blocks private ranges, cloud metadata and Lucille's servers, but
+  leaves the Switchboard hub reachable: the host works through it);
+- cap CPU, memory, processes and disk with the sandbox's own limits: the host limits only a command's
+  wall-clock time and output, and the time limit misses a program that detached itself (`setsid`);
+- stop the container to end the work: nothing less is sure to end everything a command started;
+- treat the pair's secret as readable by every command run here (decisions/0006 §3), and end the pair in
+  Lucille when the sandbox is thrown away;
 - give each user their own container and volume, never shared;
 - never mount the marker, or a file at that path, from outside the image.
 

@@ -155,6 +155,9 @@ other than the repository owner pairs a computer. That nobody else pairs until t
   not known, deletes or rewrites none of its own files on the assumption that it failed, and the next
   start reads the keyring item afresh.
 - A process an operation starts that leaves the operation's process group (by calling `setpgid` or
-  `setsid` itself) is not killed with the operation. The v0.1 operations start no such process.
+  `setsid` itself) is not killed with the operation. The catalog's own
+  programs start no such process. A command given to `shell.run`, in a hosted sandbox, can: a program it
+  detaches outlives its time limit, a kill and a drain, and goes on until the container is stopped.
+  Stopping the container is the provisioner's.
 - Exact dependency pins reach CI through `uv.lock`, but not yet a user's install (see "Who the host
   trusts"). Capsule's build installs them, by hash, but no Mac release exists yet.
