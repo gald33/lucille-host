@@ -641,7 +641,12 @@ in a log on your computer (`lucille-host log`)."
   fingerprint in its `sent` line is that of the reply Lucille read).
 
 **C19.** "`lucille-host pause` stops it starting anything, even offline, and `lucille-host kill` also stops
-what is running."
+what is running, except that in a hosted sandbox a program `shell.run` started can detach itself and run on
+until the sandbox is stopped."
+- The exception: a kill, a timeout and a drain reach the operation's process group. A command of
+  `shell.run` can start a program in a group of its own (`setsid`), which they do not reach; stopping the
+  container does (`tests/test_hosted.py`: `test_a_detached_program_outlives_the_time_limit`). Every other
+  operation's argv is the catalog's own, and starts no such program.
 - Code: the pause flag file and kill request in `src/lucille_host/controls.py`, and the `pause`,
   `resume` and `kill` verbs in `src/lucille_host/cli.py`, each dispatched by name; `check` in `src/lucille_host/jobs.py` refuses
   `paused`, `execute` reads the flag again just before the start, and `_exec.run` polls for a kill;
