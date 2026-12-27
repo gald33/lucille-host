@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,35 +68,77 @@ def test_no_value_from_github_is_pasted_into_a_shell() -> None:
     assert not [run for job in (BUILD, PUBLISH) for run in _runs(job) if "${{" in run]
 
 
-def _publish(tmp_path: Path, digests: str) -> subprocess.CompletedProcess[str]:
-    tools = tmp_path / "bin"
-    tools.mkdir()
-    docker = tools / "docker"
-    docker.write_text(
-        "#!/bin/bash\n"
-        'echo "$*" >> "$LOG"\n'
-        'if [ "$1" = login ]; then cat >> "$LOG.stdin"; fi\n'
-        f"if [ \"$1\" = image ]; then printf '%b' '{digests}'; fi\n",
-        encoding="utf-8",
-    )
-    docker.chmod(0o755)
+def _sh(script: str, tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """``script`` as GitHub runs it: ``shell: bash`` is ``bash --noprofile --norc -eo pipefail``,
+    and a step with no shell named is ``bash -e``, which loses the status of a pipe's first part."""
+    named = WORKFLOW.get("defaults", {}).get("run", {}).get("shell") == "bash"
+    flags = ["--noprofile", "--norc", "-eo", "pipefail"] if named else ["-e"]
     return subprocess.run(
-        ["bash", "-e", "-o", "pipefail", "-c", _runs(PUBLISH)[-1]],
+        ["bash", *flags, "-c", script],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,
-        env={
-            "PATH": f"{tools}:{os.environ['PATH']}",
-            "LOG": str(tmp_path / "log"),
-            "REGISTRY": "ghcr.io",
-            "OWNER": "Some-Owner",
-            "ACTOR": "somebody",
-            "GH_TOKEN": "synthetic-token",
-            "GITHUB_SHA": "c" * 40,
-            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
-        },
+        env={"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", **env},
     )
+
+
+def _tool(tmp_path: Path, name: str, body: str) -> None:
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    tool = tmp_path / "bin" / name
+    tool.write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
+    tool.chmod(0o755)
+
+
+def test_no_step_picks_its_own_shell() -> None:
+    assert WORKFLOW["defaults"] == {"run": {"shell": "bash"}}
+    for job in (BUILD, PUBLISH):
+        assert "defaults" not in job
+        assert not [step for step in job["steps"] if "shell" in step]
+
+
+@pytest.mark.parametrize(
+    ("says", "code", "passes"),
+    [
+        ("13 passed", 0, True),
+        ("1 failed, 12 passed", 1, False),
+        ("SKIPPED [1] docker did not answer", 0, False),
+    ],
+)
+def test_only_a_clean_pass_of_the_image_tests_goes_on(
+    tmp_path: Path, says: str, code: int, passes: bool
+) -> None:
+    step = next(run for run in _runs(BUILD) if "tests/test_hosted_image.py" in run)
+    _tool(tmp_path, "uv", f"echo '{says}'; exit {code}")
+    done = _sh(step, tmp_path, {})
+    assert says in done.stdout
+    assert (done.returncode == 0) is passes
+
+
+def test_a_save_that_fails_stops_the_run(tmp_path: Path) -> None:
+    step = next(run for run in _runs(BUILD) if "docker save" in run)
+    _tool(tmp_path, "docker", "echo part of an image; exit 1")
+    assert _sh(step, tmp_path, {}).returncode != 0
+
+
+def _publish(tmp_path: Path, digests: str) -> subprocess.CompletedProcess[str]:
+    _tool(
+        tmp_path,
+        "docker",
+        'echo "$*" >> "$LOG"\n'
+        'if [ "$1" = login ]; then cat >> "$LOG.stdin"; fi\n'
+        f"if [ \"$1\" = image ]; then printf '%b' '{digests}'; fi",
+    )
+    env = {
+        "LOG": str(tmp_path / "log"),
+        "REGISTRY": "ghcr.io",
+        "OWNER": "Some-Owner",
+        "ACTOR": "somebody",
+        "GH_TOKEN": "synthetic-token",
+        "GITHUB_SHA": "c" * 40,
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+    }
+    return _sh(_runs(PUBLISH)[-1], tmp_path, env)
 
 
 def test_it_pushes_the_commits_tag_and_says_the_digest(tmp_path: Path) -> None:

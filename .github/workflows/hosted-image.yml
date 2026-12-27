@@ -23,6 +23,12 @@ concurrency:
   group: hosted-image
   cancel-in-progress: false
 
+# `bash` by name is `bash -eo pipefail`. Unnamed it is `bash -e`, where a failing test piped into
+# tee passes, and the image would be published.
+defaults:
+  run:
+    shell: bash
+
 # GitHub-hosted runners only, and every action pinned by full commit SHA
 # (tools/guards/workflow_lint.py fails the build otherwise). Every value from GitHub reaches a
 # shell through env:, never inside run:.
