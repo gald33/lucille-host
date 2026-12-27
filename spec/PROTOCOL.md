@@ -1050,7 +1050,8 @@ what was sent.
 **Both SAS gates.** Until the user confirms the pair's short authentication string (SAS) on the computer, the
 host touches nothing, posts nothing, accepts nothing and runs nothing. Until Lucille's own SAS confirmation, Lucille posts,
 offers and applies nothing. Pairing's own `confirmed` flag counts for nothing here, because 2.6.0 sets it
-when the pair is collected, before anyone compares the SAS.
+when the pair is collected, before anyone compares the SAS. In a hosted sandbox (decisions/0006) nobody is at
+the computer: the host's gate opens for a code the sandbox's provisioner gave it, and for no other.
 
 **Pause.** While the host's pause flag is set, it starts nothing. If it is online, it replies `refused` with
 `paused` to each new request, so the job fails fast. It reads the flag again just before it starts a process

@@ -119,7 +119,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Final
 
-from lucille_host import _switchboard, connect, gate, paths, rooms, state, store
+from lucille_host import _switchboard, connect, gate, hosted, paths, rooms, state, store
 from lucille_host.audit import AuditLog
 
 __all__ = [
@@ -879,11 +879,13 @@ class Session:
             )
         return code
 
-    def accept(self, code: _switchboard.Code, *, nonce: bytes) -> str:
+    def accept(self, code: _switchboard.Code, *, nonce: bytes | None) -> str:
         """Answer a code delivered for the Connect request whose nonce is ``nonce``: refused
         (``not_this_mac``), with nothing written, unless the code answers it
         (``connect.answers_request``). No code is answered another way, in any shell: a code
-        someone was handed, made with the public library, has no request's nonce.
+        someone was handed, made with the public library, has no request's nonce. The one
+        exception is ``nonce=None``, a code the provisioner of a hosted sandbox handed this host
+        (``pair provisioned``, decisions/0006): refused the same way anywhere else, judged here.
 
         Write the gate's record, then answer the code. Returns the pair's name. All of it under
         the record lock, so that to another command the gate record and the pair the library
@@ -894,7 +896,8 @@ class Session:
         in the same call, and what is left of it is forgotten before another command can act on
         it under the record lock, with no line in the audit log, which never had it as accepted.
         When the code is not answered, only the record this call wrote is deleted."""
-        if not connect.answers_request(code, nonce):
+        answers = hosted.is_hosted() if nonce is None else connect.answers_request(code, nonce)
+        if not answers:
             raise Stopped(
                 "refused",
                 "this code answers no Connect request of this computer's: start from "
@@ -1005,6 +1008,19 @@ class Session:
             self._save(replace(found, opened_at=now))
             self.audit.write("pair", event="gate_opened", pair=name)
             return f"pair {name} is confirmed on this computer"
+
+    def open_provisioned(self, name: str) -> str:
+        """Open the gate with nobody at this computer, in a hosted sandbox only (decisions/0006):
+        the code came from the provisioner that started it, so there is no second channel for a
+        person to compare. Counts as showing the SAS, which :meth:`open_gate` requires, and writes
+        it nowhere."""
+        if not hosted.is_hosted():
+            raise Stopped("refused", "this computer is not a hosted sandbox", code="no_gate")
+        if self.show(name) is None:
+            raise self.no_gate(name)
+        said = self.open_gate(name)
+        self.audit.write("pair", event="provisioned", pair=name)
+        return said
 
     def _expired(self, name: str) -> Stopped:
         told = self._forget(name, why="deadline")
