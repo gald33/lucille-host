@@ -3,7 +3,8 @@ answers, the image built from it: its user, its marker, its policy and what its 
 
 The second half builds the image, which needs the network (Debian's packages, PyPI) and a few
 minutes. It runs when ``docker info`` answers and is skipped otherwise; set
-``LUCILLE_HOST_IMAGE_TEST=0`` to skip it where Docker answers.
+``LUCILLE_HOST_IMAGE_TEST=0`` to skip it where Docker answers, or ``LUCILLE_HOST_IMAGE`` to an
+image already built, to test that one.
 """
 
 from __future__ import annotations
@@ -176,6 +177,10 @@ def _docker(*args: str, timeout: int = 900) -> subprocess.CompletedProcess[bytes
 def image() -> Iterator[str]:
     if not _docker_answers():
         pytest.skip("no Docker daemon answers (or LUCILLE_HOST_IMAGE_TEST=0)")
+    # An image already built, tested as it is: what hosted-image.yml is about to publish.
+    if ready := os.environ.get("LUCILLE_HOST_IMAGE"):
+        yield ready
+        return
     tag = f"lucille-host-hosted-test:{uuid.uuid4().hex[:12]}"
     # For a network that rewrites TLS (a build behind an inspecting proxy), a copy of the file that
     # trusts its certificate authority; the file itself is what ships.
