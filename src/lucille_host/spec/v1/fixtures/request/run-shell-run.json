@@ -1,0 +1,22 @@
+{
+  "description": "shell.run with every argument present, on a host in a hosted sandbox (the default host state).",
+  "valid": true,
+  "schema_valid": true,
+  "expect": {
+    "reply": {
+      "status": "done"
+    }
+  },
+  "body": {
+    "v": "lucille.exec/1",
+    "dir": "request",
+    "job_id": "00000000-0000-4000-8000-000000001518",
+    "op": "shell.run",
+    "args": {
+      "root": "docs",
+      "cmd": "ls -la && echo done",
+      "timeout_s": 30
+    },
+    "not_after": 1767229200
+  }
+}

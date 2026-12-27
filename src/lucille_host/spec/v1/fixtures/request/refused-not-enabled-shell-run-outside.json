@@ -1,0 +1,30 @@
+{
+  "description": "shell.run, well formed, on a host that is not in a hosted sandbox: it is not among the operations the host can run, so it is refused not_enabled.",
+  "valid": true,
+  "schema_valid": true,
+  "host_state": {
+    "enabled_ops": [
+      "host.describe",
+      "host.sleep",
+      "files.sha256"
+    ]
+  },
+  "expect": {
+    "reply": {
+      "status": "refused",
+      "code": "not_enabled"
+    }
+  },
+  "body": {
+    "v": "lucille.exec/1",
+    "dir": "request",
+    "job_id": "00000000-0000-4000-8000-000000001516",
+    "op": "shell.run",
+    "args": {
+      "root": "docs",
+      "cmd": "ls -la && echo done",
+      "timeout_s": 30
+    },
+    "not_after": 1767229200
+  }
+}

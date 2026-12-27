@@ -169,7 +169,7 @@ def test_this_release_catalog_is_unchanged() -> None:
     first_three = tuple(
         op
         for op in OPERATIONS.values()
-        if op.name not in ("github.read", "files.search", "credential.ask")
+        if op.name not in ("github.read", "files.search", "credential.ask", "shell.run")
         and not op.name.startswith(("gmail.", "whatsapp."))
     )
     assert (

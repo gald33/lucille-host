@@ -40,6 +40,7 @@ RUNTIME_MODULES = (
     "lucille_host.envelope",
     "lucille_host.gmail",
     "lucille_host.gate",
+    "lucille_host.hosted",
     "lucille_host.jobs",
     "lucille_host.journal",
     "lucille_host.library",

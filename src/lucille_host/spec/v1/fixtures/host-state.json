@@ -14,7 +14,8 @@
     "credential.ask",
     "whatsapp.chats",
     "whatsapp.search",
-    "whatsapp.read"
+    "whatsapp.read",
+    "shell.run"
   ],
   "roots": [
     "docs"

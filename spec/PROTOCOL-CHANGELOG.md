@@ -66,6 +66,17 @@ The first version.
   - `path_outside_root` also covers a path into the host's own configuration or state folders, through
     Linux's `/proc`, or naming a FIFO, socket or device (§10).
   The reply schema's descriptions changed to match; no field, status or code was added or removed.
+- **Added in the draft, 2026-12-24: hosted mode, `shell.run`, and the `hosted` key of `host.describe`.**
+  A host in a hosted sandbox (a file only root can make says so; §10, decisions/0006) has a fourteenth
+  operation, `shell.run`, with `args` `{root, cmd, timeout_s}`: it runs a shell command Lucille wrote, in
+  the folder `root` names. It exists only there: anywhere else it is refused `not_enabled`, whatever its
+  arguments, and no policy can enable it. `host.describe`'s document gains an optional `hosted`, `true`,
+  written only in a hosted sandbox. No status or code was added. This changes what a host may run for
+  the first time (every operation before it runs a catalog program with request values after `--`), so
+  Lucille sends `shell.run` only to a host whose `host.describe` says `hosted: true`, and with
+  `min_host_version` set to the first release that has it. A receiver that has not accepted `hosted`
+  never sees it: a host that is not in a sandbox does not write it. Lucille's side has not reported
+  accepting this; this repository cannot prove that date.
 - **Added in the draft, 2026-11-18: `github.read`,** a fifth operation, in the host's catalog from the
   development version after 2026-11-18 (its implementation). Its
   `args` are `{credential, path}`: a stored credential's name, and one of a fixed list of GitHub read

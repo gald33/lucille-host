@@ -50,7 +50,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final
 
-from lucille_host import __version__, _exec, _output, _ripgrep, store
+from lucille_host import __version__, _exec, _output, _ripgrep, hosted, store
 from lucille_host.audit import AuditLog
 from lucille_host.containment import contain, holds_own
 from lucille_host.controls import Controls
@@ -230,7 +230,7 @@ def check(job: Job, ctx: Context) -> str | Ready:
 
 def describe_document(ctx: Context) -> dict[str, Any]:
     """What ``host.describe`` returns (spec/PROTOCOL.md section 11): never a path."""
-    return {
+    document: dict[str, Any] = {
         "host_version": __version__,
         "protocol": PROTOCOL,
         "os_family": ctx.os_family,
@@ -241,6 +241,11 @@ def describe_document(ctx: Context) -> dict[str, Any]:
         "root_aliases": sorted(ctx.policy.roots),
         "policy_digest": ctx.policy_digest,
     }
+    # Present only in a hosted sandbox (decisions/0006), so that a host outside one writes the
+    # document it always wrote.
+    if hosted.is_hosted():
+        document["hosted"] = True
+    return document
 
 
 def _caps(job: Job, ctx: Context) -> tuple[int, int]:

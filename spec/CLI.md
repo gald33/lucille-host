@@ -210,6 +210,13 @@ can be unknown. Arrays are written in the order each type states.
     cannot run is `unavailable` even when an upgrade changed its definition, because `ops enable` would
     refuse it.
   - `not_in_catalog`: the local policy names an operation this release does not have.
+- **A hosted-only operation** (`shell.run`, [decisions/0006](../decisions/0006-hosted-mode.md)) exists only
+  where the host is in a hosted sandbox. There, `ops list` lists it as any entry. On any other computer it is
+  not listed at all, so that nothing that reads the list (the Mac app) meets an operation it has no switch
+  for; `ops enable` on it is refused `unavailable`, with a message that says why; and a policy file that
+  names it is read as it reads any entry this computer cannot run: `unavailable` (`status`, section 6), and
+  never run. Where the policy holds it anyway and `ops disable` is asked, the `op` object it writes is
+  `unavailable`, and its `missing_executable` is the marker, `/etc/lucille-host/hosted`.
 - `enabled` is the switch's position: true exactly when the local policy enables the operation with this
   release's definition, whether or not this computer can run it. So an `unavailable` operation the policy
   enables has `enabled` true, and one it does not, or enables under an earlier definition, has `enabled`
@@ -849,6 +856,7 @@ list of what this project must never claim; a test checks them against it.
 | `whatsapp.chats` | List your WhatsApp chats | Lucille gets the names of up to 200 of your WhatsApp chats, whether each is a group, when its last message came and how many are unread, never the number or WhatsApp id behind a chat. It reads the WhatsApp app's database in the folder you chose, never WhatsApp's servers. | true | false |
 | `whatsapp.search` | Search your WhatsApp messages | Lucille gets up to 50 messages whose text contains its words: each one's chat, date, sender's name and up to 4 KB of its text, never the number or id behind a sender, a photo, a voice note or a file. | true | false |
 | `whatsapp.read` | Read one WhatsApp chat | Lucille gets the latest messages of one chat it names, up to 200: each one's date, sender's name and up to 4 KB of its text, never the number or id behind a sender, a photo, a voice note or a file. | true | false |
+| `shell.run` | Run a shell command (hosted sandbox only) | Lucille gets the output and exit code of a shell command it wrote, run in one folder of this sandbox. Offered only inside a hosted sandbox, never on your own computer. | true | false |
 
 ## 9. Folder aliases and folder checks
 
@@ -1542,7 +1550,9 @@ mode 0700 where it was there already, whatever mode it had. It exits 0 whatever 
   `not_a_release`, `no_verifier`, `yanked`, `not_attested` and `files_differ`; `unreachable` is given by
   `verify` too. `profile check` and its type `profile_check` (section 17), for a profile an
   earlier run as root left unreadable. And `uninstall-data --yes`, with its type `uninstalled` and the
-  code `other_device`, for the Mac app's Remove Capsule… (decisions/0002 section 17).
+  code `other_device`, for the Mac app's Remove Capsule… (decisions/0002 section 17). And the hosted-only
+  operation `shell.run`, which `ops list` leaves out where the host is not in a hosted sandbox (section 6,
+  `op`; decisions/0006).
 - **1.0** (`0.1.0`, still a draft): the first version, with `run`'s event stream and exit codes, `policy reset`,
   and `credential` with `--json` (its types `credential`, `credential_removed` and `credential_test`), for
   the Mac app's Gmail window, and `credential asks` and `credential answer` (the types `credential_ask` and

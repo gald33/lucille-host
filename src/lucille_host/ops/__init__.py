@@ -1,11 +1,12 @@
 """The closed set of operations this release of the host can run.
 
 :data:`OPERATIONS` is the complete list. Lucille can ask the host to run an operation only if it is
-named here; nothing Lucille sends can add an entry, and the host never runs a command line or code
-it was sent. Each entry is a reviewed catalog definition: an argv template per OS whose first
-element is an absolute executable, the operation's parameter schema, and its time limit. A new
-operation means a new public release. The local policy file can only enable entries and map folder
-aliases to paths.
+named here; nothing Lucille sends can add an entry. The host never runs a command line or code it
+was sent, with one exception: ``shell.run``, an entry that exists only in a hosted sandbox
+(:attr:`Operation.hosted_only`, ``hosted.py``, decisions/0006). Each entry is a reviewed catalog
+definition: an argv template per OS whose first element is an absolute executable, the operation's
+parameter schema, and its time limit. A new operation means a new public release. The local
+policy file can only enable entries and map folder aliases to paths.
 
 The parameter schema of each entry is the operation's ``args`` schema in ``spec/PROTOCOL.md``
 (section 10), with ``$ref`` resolved and descriptions left out; ``tests/test_catalog.py`` holds the
@@ -87,6 +88,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
+from lucille_host import hosted
 from lucille_host._exec import CHILD_ENV
 
 __all__ = [
@@ -283,8 +285,13 @@ class Operation:
     # host empties once the child has ended, however it ended: a child killed on its timeout or by
     # `kill` gets no chance to remove what it left there (``jobs._clear_scratch``). None for none.
     scratch: str | None = None
+    # True for an entry that exists only in a hosted sandbox (``hosted.is_hosted``): anywhere else
+    # it is unavailable, so a policy cannot enable it and a request for it is ``not_enabled``.
+    hosted_only: bool = False
 
     def __post_init__(self) -> None:
+        if self.hosted_only and (self.argv is None or self.in_process is not None):
+            raise ValueError(f"{self.name}: a hosted-only entry runs a child")
         if self.output is not None and (self.output not in OUTPUTS or self.argv is None):
             raise ValueError(f"{self.name}: an output form is one of a child's: {OUTPUTS}")
         if self.scratch is not None and (
@@ -339,9 +346,12 @@ class Operation:
         return first
 
     def available(self, os_family: str, interpreter: str | None = None) -> bool:
-        """Whether this computer can run it: True for an operation with no process, else whether
-        its executable is an executable regular file (for one whose program is the host's
-        interpreter, ``interpreter``, by default this process's own)."""
+        """Whether this computer can run it: False for a hosted-only entry outside a hosted
+        sandbox; True for an operation with no process, else whether its executable is an
+        executable regular file (for one whose program is the host's interpreter,
+        ``interpreter``, by default this process's own)."""
+        if self.hosted_only and not hosted.is_hosted():
+            return False
         if self.argv is None:
             return True
         exe = self.executable(os_family, interpreter)
@@ -439,6 +449,8 @@ class Operation:
             **({"output": self.output} if self.output else {}),
             # Written only when there is one, for the same reason.
             **({"scratch": self.scratch} if self.scratch else {}),
+            # Written only when true, for the same reason.
+            **({"hosted_only": True} if self.hosted_only else {}),
             # Written only when true, so that the hashes of entries that send no file contents
             # are the ones they had before the field existed.
             **({"sends_file_content": True} if self.about.sends_file_content else {}),
@@ -504,6 +516,7 @@ def _entry(
     timeout_s: int = DEFAULT_TIMEOUT_S,
     output: str | None = None,
     scratch: str | None = None,
+    hosted_only: bool = False,
 ) -> Operation:
     return Operation(
         name=name,
@@ -518,6 +531,7 @@ def _entry(
         args_rule=args_rule,
         output=output,
         scratch=scratch,
+        hosted_only=hosted_only,
     )
 
 
@@ -530,6 +544,9 @@ _GMAIL_CREDENTIAL: Final = {
     "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
 }
 _NO_NUL: Final = "^[^\\u0000]*$"
+# shell.run's program: bash with no startup file, reading its script from the request's `cmd`,
+# which comes after "--" as every request string does.
+_SHELL_ARGV: Final = ("/bin/bash", "--noprofile", "--norc", "-c", "--", "{cmd}")
 # files.search's program, ripgrep, at the one place each OS's packages put it: Debian's, Ubuntu's
 # and Fedora's /usr/bin, and Homebrew's on Apple silicon. Where it is not there, the operation is
 # unavailable; the host never looks it up on PATH.
@@ -913,6 +930,34 @@ _ENTRIES = (
             scratch=WHATSAPP_SCRATCH,
         )
         for name, required, properties, about in _WHATSAPP_ENTRIES
+    ),
+    # Runs a command string in a folder alias, in a hosted sandbox only (decisions/0006). The one
+    # entry that runs text Lucille sent: bash reads `cmd` as its script, after "--". Elsewhere it is
+    # unavailable. Its time limit is the request's own `timeout_s`.
+    _entry(
+        "shell.run",
+        _object(
+            ["root", "cmd", "timeout_s"],
+            {
+                "root": _ROOT,
+                "cmd": _text(1024),
+                "timeout_s": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_S},
+            },
+        ),
+        {family: _SHELL_ARGV for family in OS_FAMILIES},
+        About(
+            summary="Run a shell command (hosted sandbox only)",
+            sends=(
+                "Lucille gets the output and exit code of a shell command it wrote, run in one "
+                "folder of this sandbox. Offered only inside a hosted sandbox, never on your own "
+                "computer."
+            ),
+            sends_file_content=True,
+        ),
+        timeout_s=0,
+        timeout_plus_arg="timeout_s",
+        env_copy={"linux": ("HOME",), "macos": ("HOME",)},
+        hosted_only=True,
     ),
 )
 
