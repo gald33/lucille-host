@@ -2,9 +2,10 @@
 
 `lucille-host` in a **hosted sandbox**: a Linux container that Lucille runs for a user who has no computer of
 their own switched on. To Lucille it is one more paired computer. It differs from the host on a user's own
-computer in one way: it offers `shell.run`, which runs a shell command Lucille sends. Read
-[decisions/0006](../decisions/0006-hosted-mode.md) first: that operation is safe only in a sandbox, and this
-image is not one by itself.
+computer in two ways: it offers `shell.run`, which runs a shell command Lucille sends, and a browser of its
+own. Read [decisions/0006](../decisions/0006-hosted-mode.md) and
+[0007](../decisions/0007-hosted-browser.md) first: both are safe only in a sandbox, and this image is not one
+by itself.
 
 ## Build
 
@@ -32,7 +33,8 @@ settings; no file here can.
 | User | `lucille`, uid 10001, home `/home/lucille`. The host refuses uid 0. |
 | Marker | `/etc/lucille-host/hosted`, root-owned, mode 0644, in a root-owned 0755 folder. It is what makes the host hosted ([hosted.py](../src/lucille_host/hosted.py)). The user cannot write it. |
 | Folder | `/home/lucille/work`, the root alias `work`. |
-| Policy | Enabled on every start by the entrypoint: `host.describe`, `files.sha256` and `shell.run`, on `work` alone. |
+| Policy | Enabled on every start by the entrypoint: `host.describe`, `files.sha256` and `shell.run`, on `work` alone, and the four `browser.` operations. |
+| Browser | Debian's Chromium, on a virtual display, driven by `/usr/local/bin/lucille-browser` ([browser/](browser/)). Its profile is `/home/lucille/.browser`, on the user's volume. |
 | Tools | bash and the coreutils, `git`, `curl`, `less`, `python3`, `ca-certificates`. `PATH` for a command is `/usr/bin:/bin`. |
 | Entry | `lucille-host run`, after the policy step. |
 
@@ -76,5 +78,5 @@ The host cannot make itself a sandbox. For `shell.run` to be safe, whoever start
 
 ## Not here
 
-`files.read`, `files.write` and `files.list` (`shell.run` covers them for now), a browser and its live view,
+`files.read`, `files.write` and `files.list` (`shell.run` covers them for now), a live view of the browser,
 and anything that makes the container start on demand: those are the provisioner's and later items.

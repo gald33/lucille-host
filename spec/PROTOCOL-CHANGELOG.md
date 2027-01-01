@@ -66,6 +66,13 @@ The first version.
   - `path_outside_root` also covers a path into the host's own configuration or state folders, through
     Linux's `/proc`, or naming a FIFO, socket or device (§10).
   The reply schema's descriptions changed to match; no field, status or code was added or removed.
+- **Added in the draft, 2027-01-01: `browser.open`, `browser.read`, `browser.act` and `browser.screenshot`,**
+  a fifteenth to an eighteenth operation, in a hosted sandbox only (§10, decisions/0007): they open, read, use
+  and picture a web page in the sandbox's own browser. An act that would pay, delete, sign in or send answers
+  `needs_approval` and is done only when asked again with the token that answer gave. Their replies are a
+  child's output, as any operation's; no field, status or code was added. Lucille sends them only to a host
+  whose `host.describe` lists them, and with `min_host_version` set to the first release that has them.
+  Lucille's side has not reported accepting this; this repository cannot prove that date.
 - **Added in the draft, 2026-12-24: hosted mode, `shell.run`, and the `hosted` key of `host.describe`.**
   A host in a hosted sandbox (a file only root can make says so; §10, decisions/0006) has a fourteenth
   operation, `shell.run`, with `args` `{root, cmd, timeout_s}`: it runs a shell command Lucille wrote, in

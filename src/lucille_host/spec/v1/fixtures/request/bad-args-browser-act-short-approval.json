@@ -1,0 +1,24 @@
+{
+  "description": "browser.act with an approval of 31 characters.",
+  "valid": false,
+  "schema_valid": false,
+  "expect": {
+    "reply": {
+      "status": "refused",
+      "code": "bad_args"
+    }
+  },
+  "body": {
+    "v": "lucille.exec/1",
+    "dir": "request",
+    "job_id": "00000000-0000-4000-8000-000000001712",
+    "op": "browser.act",
+    "args": {
+      "page": "0123456789ab",
+      "action": "click",
+      "ref": 1,
+      "approval": "0000000000000000000000000000000"
+    },
+    "not_after": 1767229200
+  }
+}

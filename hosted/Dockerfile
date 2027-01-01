@@ -41,6 +41,16 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         python3 ca-certificates git curl less procps \
  && rm -rf /var/lib/apt/lists/*
+# The browser (decisions/0007): Chromium, a virtual display for its window, and fonts for the
+# scripts pages are most often written in.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        chromium xvfb fonts-liberation fonts-noto-core \
+ && rm -rf /var/lib/apt/lists/*
+COPY hosted/browser /opt/lucille-browser
+RUN chmod 0755 /opt/lucille-browser /opt/lucille-browser/lucille-browser \
+ && chmod 0644 /opt/lucille-browser/walk.js \
+ && ln -s /opt/lucille-browser/lucille-browser /usr/local/bin/lucille-browser
 COPY --from=build /opt/lucille-host /opt/lucille-host
 
 # The host's user: unprivileged, with a home and the folder the policy names. The host refuses uid

@@ -3,7 +3,8 @@
 :data:`OPERATIONS` is the complete list. Lucille can ask the host to run an operation only if it is
 named here; nothing Lucille sends can add an entry. The host never runs a command line or code it
 was sent, with one exception: ``shell.run``, an entry that exists only in a hosted sandbox
-(:attr:`Operation.hosted_only`, ``hosted.py``, decisions/0006). Each entry is a reviewed catalog
+(:attr:`Operation.hosted_only`, ``hosted.py``, decisions/0006). The ``browser.``
+entries exist only there too (decisions/0007). Each entry is a reviewed catalog
 definition: an argv template per OS whose first element is an absolute executable, the operation's
 parameter schema, and its time limit. A new operation means a new public release. The local
 policy file can only enable entries and map folder aliases to paths.
@@ -591,6 +592,92 @@ def _gmail_argv(name: str) -> tuple[str, ...]:
     )
 
 
+# The browser operations' program, in the hosted image alone (decisions/0007, hosted/browser/). It
+# gets the request's arguments as one JSON argument after "--", and no shell reads them.
+_BROWSER: Final = "/usr/local/bin/lucille-browser"
+_BROWSER_ENTRIES: Final = (
+    (
+        "browser.open",
+        ["url"],
+        {
+            "url": {
+                "type": "string",
+                "minLength": 10,
+                "maxLength": 1024,
+                "pattern": "^https?://[!-\\[\\]-~]+$",
+            }
+        },
+        About(
+            summary="Open a web page (hosted sandbox only)",
+            sends=(
+                "Lucille gets the address, title and text of a web page it names, opened in this "
+                "sandbox's own browser. Offered only inside a hosted sandbox, never on your own "
+                "computer."
+            ),
+        ),
+    ),
+    (
+        "browser.read",
+        [],
+        {"from": {"type": "integer", "minimum": 0, "maximum": 10000000}},
+        About(
+            summary="Read the open web page (hosted sandbox only)",
+            sends=(
+                "Lucille gets the address, title and text of the page open in this sandbox's own "
+                "browser. Offered only inside a hosted sandbox, never on your own computer."
+            ),
+        ),
+    ),
+    (
+        "browser.act",
+        ["page", "action"],
+        {
+            "page": {
+                "type": "string",
+                "minLength": 12,
+                "maxLength": 12,
+                "pattern": "^[0-9a-f]{12}$",
+            },
+            "action": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 6,
+                "pattern": "^(click|type|select|enter|scroll|back)$",
+            },
+            "ref": {"type": "integer", "minimum": 1, "maximum": 100000},
+            "text": _text(1000),
+            "approval": {
+                "type": "string",
+                "minLength": 32,
+                "maxLength": 32,
+                "pattern": "^[0-9a-f]{32}$",
+            },
+        },
+        About(
+            summary="Use the open web page (hosted sandbox only)",
+            sends=(
+                "Lucille clicks, types or scrolls in this sandbox's own browser and gets the page "
+                "that results. What would pay, delete, sign in or send is first put back to "
+                "Lucille to ask you. Offered only inside a hosted sandbox, never on your own "
+                "computer."
+            ),
+        ),
+    ),
+    (
+        "browser.screenshot",
+        [],
+        {},
+        About(
+            summary="Picture the open web page (hosted sandbox only)",
+            sends=(
+                "Lucille gets a picture of the page open in this sandbox's own browser. Offered "
+                "only inside a hosted sandbox, never on your own computer."
+            ),
+        ),
+    ),
+)
+
+
 _GMAIL_ENTRIES: Final = (
     (
         "gmail.check",
@@ -958,6 +1045,23 @@ _ENTRIES = (
         timeout_plus_arg="timeout_s",
         env_copy={"linux": ("HOME",), "macos": ("HOME",)},
         hosted_only=True,
+    ),
+    # The hosted sandbox's own browser (decisions/0007). Each runs the image's driver, which keeps
+    # one Chromium open between them.
+    *(
+        _entry(
+            name,
+            _object(required, properties),
+            {
+                family: (_BROWSER, "--", name.removeprefix("browser."), ARGS_JSON)
+                for family in OS_FAMILIES
+            },
+            about,
+            timeout_s=120,
+            env_copy={"linux": ("HOME",), "macos": ("HOME",)},
+            hosted_only=True,
+        )
+        for name, required, properties, about in _BROWSER_ENTRIES
     ),
 )
 

@@ -19,7 +19,9 @@ that this repository cannot prove.
 > computer no request can add, enable or run it. The programs it starts get none of its keys and none of
 > your environment variables, except those of `github.read` and the four `gmail.` operations: each reads
 > a credential you saved for it, and gets `HOME` (macOS) or `DBUS_SESSION_BUS_ADDRESS` and
-> `XDG_RUNTIME_DIR` (Linux), which the keyring needs; and `shell.run`, which gets `HOME`.
+> `XDG_RUNTIME_DIR` (Linux), which the keyring needs; and `shell.run` and the four `browser.` operations,
+> which get `HOME`. The `browser.` operations too exist only in a hosted sandbox: they open and use web
+> pages Lucille names in that sandbox's own browser, never in yours.
 >
 > Any file no enabled operation reads stays on your computer. So do your passwords, keys and browser
 > sessions, unless they are inside a file an enabled operation reads.

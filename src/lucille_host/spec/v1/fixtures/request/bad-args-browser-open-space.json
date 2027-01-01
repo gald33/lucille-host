@@ -1,0 +1,21 @@
+{
+  "description": "browser.open with a space in the address.",
+  "valid": false,
+  "schema_valid": false,
+  "expect": {
+    "reply": {
+      "status": "refused",
+      "code": "bad_args"
+    }
+  },
+  "body": {
+    "v": "lucille.exec/1",
+    "dir": "request",
+    "job_id": "00000000-0000-4000-8000-000000001708",
+    "op": "browser.open",
+    "args": {
+      "url": "https://example.com/a b"
+    },
+    "not_after": 1767229200
+  }
+}

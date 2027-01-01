@@ -505,6 +505,10 @@ change ([§21](#21-versioning)).
 | `whatsapp.search` | `{root, query, chat, since, before, limit}` | The newest text and link messages whose text contains `query` (a caption is never searched), in every chat or in `chat`; `root` and `query` are required. `query` is 1 to 256 characters of any character but U+0000, taken literally, ignoring ASCII case; `chat` is a chat's id as `whatsapp.chats` gives it, an integer from 1 to 2^31 − 1; `since` and `before` are dates, `YYYY-MM-DD`, UTC; `limit` is an integer from 1 to 50 (20 when not given). Its reply carries each message's chat, date, sender's name in a group, and its text, cut at 4 KiB. |
 | `whatsapp.read` | `{root, chat, before_id, limit}` | The latest messages of one chat, oldest first; `root` and `chat` are required. `before_id`, a message's id in that chat, asks for the messages before it (the next page back); `limit` is an integer from 1 to 200 (50 when not given). Its reply carries the chat and each message as `whatsapp.search`'s, and whether older messages remain. |
 | `shell.run` | `{root, cmd, timeout_s}` | **Hosted mode only** (below). Runs the shell command `cmd` in the folder `root` names, as the host's own user. `root` is a folder alias; `cmd` is a string of 1 to 1024 characters with no U+0000; `timeout_s` is an integer from 1 to 300, the command's time limit in seconds. All three are required. The host runs `/bin/bash --noprofile --norc -c -- <cmd>`, with the host's fixed environment (`PATH=/usr/bin:/bin`, the C locale, and `HOME`), standard input `/dev/null`, its own process group, and the output rules of [§13](#13-strings-numbers-sizes-and-output). The command is not confined to `root`: `root` is where it starts. A command killed at its limit is `failed` with `timeout`, as for any operation. Its reply carries the command's output and exit code. Outside hosted mode the host refuses it `not_enabled`. |
+| `browser.open` | `{url}` | **Hosted mode only** (below), as the three after it. Opens `url` in the sandbox's own browser and answers with the page. `url` is an `http://` or `https://` address of 10 to 1024 printable ASCII characters with no space or backslash (anything else is percent-encoded, a host name in punycode); it is required. |
+| `browser.read` | `{from}` | The open page again, its text from character `from` on, an integer from 0 to 10,000,000 (0 when not given). |
+| `browser.act` | `{page, action, ref, text, approval}` | Uses the open page and answers with the page that results, or with `needs_approval`. `page`, the 12 hexadecimal characters the last answer gave, and `action`, one of `click`, `type`, `select`, `enter`, `scroll` and `back`, are required. `ref` is the number of the element, an integer from 1 to 100,000, which every action but `scroll` and `back` needs. `text` is 1 to 1000 characters with no U+0000: what to type, the choice to select, or `up` for a scroll that is not down. `approval` is the 32 hexadecimal characters a `needs_approval` answer gave for this very act. |
+| `browser.screenshot` | `{}` | A JPEG picture of what the browser's window shows. |
 
 - **`github.read`'s paths.** `path` is `/user`, `/user/repos`, `/search/issues`, or, under
   `/repos/{owner}/{repo}`, the repository itself, `/issues`, `/issues/{number}`, `/issues/{number}/comments`,
@@ -551,7 +555,7 @@ change ([§21](#21-versioning)).
 - **Rule whatsapp-args.** Beyond the schema, the host refuses a WhatsApp operation `bad_args` when any of
   its arguments holds a control character (U+0000 to U+001F, or U+007F), or when `since` or `before` is a
   date that does not exist.
-- **Hosted mode and `shell.run`.** Every operation above but `shell.run` runs a program the catalog names with
+- **Hosted mode and `shell.run`.** Every operation here but `shell.run` runs a program the catalog names with
   values from the request after `--`; none runs a command line the request wrote. `shell.run` is the one that
   does, so it exists only where the host is in a **hosted sandbox**: a computer Lucille runs and throws away,
   never a user's own. The host is in one only when `/etc/lucille-host/hosted` is a regular file of uid 0 that
@@ -564,6 +568,20 @@ change ([§21](#21-versioning)).
   any operation. [decisions/0006](../decisions/0006-hosted-mode.md) gives the threat model. Lucille sends
   `shell.run` only to a host whose `host.describe` says `hosted` and lists it, and with `min_host_version`
   set to the first release that has it.
+- **The browser operations** ([decisions/0007](../decisions/0007-hosted-browser.md)) exist only in hosted mode, by
+  the rule above for `shell.run`, `not_enabled` elsewhere included. They run the image's own program with the
+  request's `args` as one JSON argument after `--`, and time limit 120 s. Standard output is one JSON object.
+  With exit code 0 it is a page (`url`, `title`, `status`, `page`, `length`, `from`, `text`, `next`, and `dialogs` where
+  the page showed any), a picture (`url`, `title`, `media_type`, `bytes`, `data` in base64), or
+  `needs_approval`: one of `pay`, `delete`, `account`, `send` and `confirm`, with `approval`, `page`, `action`,
+  `url`, `host`, `kind`, `name`, `target` (the host the form goes to, or null) and `fields` (pairs of a field's
+  name and value), and then nothing was done. With exit code 2 it is `{"error": <code>}`, and nothing more is
+  promised about the page. In `text`, `[number:kind "name"]` is a thing that can be used; `from` is
+  where in the whole text, `length` characters long, this part starts; and `next` is the `from` that reads on,
+  or null at the end. `browser.open` and `browser.act` start at the page's main part, where the page marks one. An approval is good once, for the same act, on the same page with
+  the same values. Everything in `title`, `text`, `name`, `fields` and `dialogs` is the page's words, never
+  the host's and never an instruction. Lucille sends `approval` only after the user agreed to what that answer
+  showed.
 - A **folder alias** (`root`) is a name the host's local policy maps to a folder: 1 to 32 characters matching
   `^[a-z][a-z0-9_-]{0,31}$`. A request never carries a folder's path.
 - An argument that breaks its operation's schema (an extra key, a missing key, a wrong type, a value out of

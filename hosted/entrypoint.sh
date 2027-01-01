@@ -6,8 +6,8 @@
 # policy, and a release that changes an operation's definition turns it off until it is enabled again
 # (decisions/0001, "Local policy and upgrades"). Enabling is idempotent.
 #
-# It enables three operations and no others, on one folder, `work`: host.describe (always on),
-# files.sha256 and shell.run.
+# It enables seven operations and no others, on one folder, `work`: host.describe (always on),
+# files.sha256, shell.run and the four browser ones.
 #
 # On the first start, the provisioner gives the pairing code in LUCILLE_HOST_PAIR_CODE. It goes to the
 # host on standard input, never as an argument, and is gone from the environment before the host
@@ -29,7 +29,7 @@ mkdir -p "$work"
 if ! "$host" --json roots list | grep -q '"alias": *"work"'; then
     "$host" roots add work "$work" >/dev/null
 fi
-for op in files.sha256 shell.run; do
+for op in files.sha256 shell.run browser.open browser.read browser.act browser.screenshot; do
     "$host" ops enable "$op" >/dev/null
 done
 
