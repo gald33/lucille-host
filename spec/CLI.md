@@ -210,7 +210,8 @@ can be unknown. Arrays are written in the order each type states.
     cannot run is `unavailable` even when an upgrade changed its definition, because `ops enable` would
     refuse it.
   - `not_in_catalog`: the local policy names an operation this release does not have.
-- **A hosted-only operation** (`shell.run`, [decisions/0006](../decisions/0006-hosted-mode.md)) exists only
+- **A hosted-only operation** (`shell.run`, [decisions/0006](../decisions/0006-hosted-mode.md), and the four
+  `browser.` ones, [decisions/0007](../decisions/0007-hosted-browser.md)) exists only
   where the host is in a hosted sandbox. There, `ops list` lists it as any entry. On any other computer it is
   not listed at all, so that nothing that reads the list (the Mac app) meets an operation it has no switch
   for; `ops enable` on it is refused `unavailable`, with a message that says why; and a policy file that
@@ -864,6 +865,10 @@ list of what this project must never claim; a test checks them against it.
 | `whatsapp.search` | Search your WhatsApp messages | Lucille gets up to 50 messages whose text contains its words: each one's chat, date, sender's name and up to 4 KB of its text, never the number or id behind a sender, a photo, a voice note or a file. | true | false |
 | `whatsapp.read` | Read one WhatsApp chat | Lucille gets the latest messages of one chat it names, up to 200: each one's date, sender's name and up to 4 KB of its text, never the number or id behind a sender, a photo, a voice note or a file. | true | false |
 | `shell.run` | Run a shell command (hosted sandbox only) | Lucille gets the output and exit code of a shell command it wrote, run in one folder of this sandbox. Offered only inside a hosted sandbox, never on your own computer. | true | false |
+| `browser.open` | Open a web page (hosted sandbox only) | Lucille gets the address, title and text of a web page it names, opened in this sandbox's own browser. Offered only inside a hosted sandbox, never on your own computer. | false | false |
+| `browser.read` | Read the open web page (hosted sandbox only) | Lucille gets the address, title and text of the page open in this sandbox's own browser. Offered only inside a hosted sandbox, never on your own computer. | false | false |
+| `browser.act` | Use the open web page (hosted sandbox only) | Lucille clicks, types or scrolls in this sandbox's own browser and gets the page that results. What would pay, delete, sign in or send is first put back to Lucille to ask you. Offered only inside a hosted sandbox, never on your own computer. | false | false |
+| `browser.screenshot` | Picture the open web page (hosted sandbox only) | Lucille gets a picture of the page open in this sandbox's own browser. Offered only inside a hosted sandbox, never on your own computer. | false | false |
 
 ## 9. Folder aliases and folder checks
 

@@ -122,7 +122,13 @@ def test_shell_run_is_in_the_catalog_and_hosted_only() -> None:
         "--",
         "{cmd}",
     )
-    assert [op.name for op in OPERATIONS.values() if op.hosted_only] == ["shell.run"]
+    assert [op.name for op in OPERATIONS.values() if op.hosted_only] == [
+        "shell.run",
+        "browser.open",
+        "browser.read",
+        "browser.act",
+        "browser.screenshot",
+    ]
 
 
 def test_shell_run_is_unavailable_here() -> None:

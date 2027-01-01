@@ -45,6 +45,18 @@
     },
     {
       "$ref": "#/$defs/request.shell.run"
+    },
+    {
+      "$ref": "#/$defs/request.browser.open"
+    },
+    {
+      "$ref": "#/$defs/request.browser.read"
+    },
+    {
+      "$ref": "#/$defs/request.browser.act"
+    },
+    {
+      "$ref": "#/$defs/request.browser.screenshot"
     }
   ],
   "$defs": {
@@ -1081,6 +1093,246 @@
         },
         "args": {
           "$ref": "#/$defs/args.shell.run"
+        },
+        "not_after": {
+          "$ref": "#/$defs/not_after"
+        },
+        "caps": {
+          "$ref": "#/$defs/caps"
+        },
+        "min_host_version": {
+          "$ref": "#/$defs/min_host_version"
+        }
+      }
+    },
+    "args.browser.open": {
+      "description": "browser.open: open a web page in the hosted sandbox's browser. Hosted sandbox only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "url": {
+          "maxLength": 1024,
+          "minLength": 10,
+          "pattern": "^https?://[!-\\[\\]-~]+$",
+          "type": "string"
+        }
+      }
+    },
+    "request.browser.open": {
+      "description": "A request for browser.open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "dir",
+        "job_id",
+        "op",
+        "args",
+        "not_after"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "dir": {
+          "$ref": "#/$defs/dir",
+          "const": "request"
+        },
+        "job_id": {
+          "$ref": "#/$defs/job_id"
+        },
+        "op": {
+          "$ref": "#/$defs/op_name",
+          "const": "browser.open"
+        },
+        "args": {
+          "$ref": "#/$defs/args.browser.open"
+        },
+        "not_after": {
+          "$ref": "#/$defs/not_after"
+        },
+        "caps": {
+          "$ref": "#/$defs/caps"
+        },
+        "min_host_version": {
+          "$ref": "#/$defs/min_host_version"
+        }
+      }
+    },
+    "args.browser.read": {
+      "description": "browser.read: the open page as text, from a character on. Hosted sandbox only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "from": {
+          "maximum": 10000000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      }
+    },
+    "request.browser.read": {
+      "description": "A request for browser.read.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "dir",
+        "job_id",
+        "op",
+        "args",
+        "not_after"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "dir": {
+          "$ref": "#/$defs/dir",
+          "const": "request"
+        },
+        "job_id": {
+          "$ref": "#/$defs/job_id"
+        },
+        "op": {
+          "$ref": "#/$defs/op_name",
+          "const": "browser.read"
+        },
+        "args": {
+          "$ref": "#/$defs/args.browser.read"
+        },
+        "not_after": {
+          "$ref": "#/$defs/not_after"
+        },
+        "caps": {
+          "$ref": "#/$defs/caps"
+        },
+        "min_host_version": {
+          "$ref": "#/$defs/min_host_version"
+        }
+      }
+    },
+    "args.browser.act": {
+      "description": "browser.act: click, type, select, press Enter, scroll or go back in the open page. Hosted sandbox only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "page",
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "maxLength": 6,
+          "minLength": 4,
+          "pattern": "^(click|type|select|enter|scroll|back)$",
+          "type": "string"
+        },
+        "approval": {
+          "maxLength": 32,
+          "minLength": 32,
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "page": {
+          "maxLength": 12,
+          "minLength": 12,
+          "pattern": "^[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "ref": {
+          "maximum": 100000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "pattern": "^[^\\u0000]*$",
+          "type": "string"
+        }
+      }
+    },
+    "request.browser.act": {
+      "description": "A request for browser.act.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "dir",
+        "job_id",
+        "op",
+        "args",
+        "not_after"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "dir": {
+          "$ref": "#/$defs/dir",
+          "const": "request"
+        },
+        "job_id": {
+          "$ref": "#/$defs/job_id"
+        },
+        "op": {
+          "$ref": "#/$defs/op_name",
+          "const": "browser.act"
+        },
+        "args": {
+          "$ref": "#/$defs/args.browser.act"
+        },
+        "not_after": {
+          "$ref": "#/$defs/not_after"
+        },
+        "caps": {
+          "$ref": "#/$defs/caps"
+        },
+        "min_host_version": {
+          "$ref": "#/$defs/min_host_version"
+        }
+      }
+    },
+    "args.browser.screenshot": {
+      "description": "browser.screenshot: a picture of the open page. Hosted sandbox only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {}
+    },
+    "request.browser.screenshot": {
+      "description": "A request for browser.screenshot.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "dir",
+        "job_id",
+        "op",
+        "args",
+        "not_after"
+      ],
+      "properties": {
+        "v": {
+          "$ref": "#/$defs/v"
+        },
+        "dir": {
+          "$ref": "#/$defs/dir",
+          "const": "request"
+        },
+        "job_id": {
+          "$ref": "#/$defs/job_id"
+        },
+        "op": {
+          "$ref": "#/$defs/op_name",
+          "const": "browser.screenshot"
+        },
+        "args": {
+          "$ref": "#/$defs/args.browser.screenshot"
         },
         "not_after": {
           "$ref": "#/$defs/not_after"

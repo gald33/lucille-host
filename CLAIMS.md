@@ -40,15 +40,15 @@ backstop ([VERIFYING.md](VERIFYING.md) says what each guard cannot see).
 ## Paragraph 1: what the host can do
 
 **C1.** "lucille-host does only what you switch on, on your computer."
-- Code: `src/lucille_host/ops/__init__.py` (the closed operation set: fourteen entries in an immutable
-  mapping, one of them, `shell.run`, hosted-only: see "The one exception" below); `src/lucille_host/_exec.py` (the only place the program may start a process);
+- Code: `src/lucille_host/ops/__init__.py` (the closed operation set: eighteen entries in an immutable
+  mapping, five of them hosted-only: `shell.run`, see "The one exception" below, and the four `browser.` ones, [decisions/0007](decisions/0007-hosted-browser.md)); `src/lucille_host/_exec.py` (the only place the program may start a process);
   `src/lucille_host/policy.py` (the local policy file; with no file, only `host.describe` is enabled,
   and a new pair starts from that fresh policy, the earlier one set aside unused).
 - Tests: `tests/guards/test_ast_lint.py` (no process-spawning call in the runtime package outside
   `_exec.py`, in the forms the lint lists, and no import there of a module outside the lint's
   allowlist, as the lint resolves imports and the re-exports it follows; with the limit stated under
-  C2); `tests/test_catalog.py` (`test_catalog_entries`: the operation set is exactly these fourteen entries, all
-  read-only but `shell.run`; `github.read` makes one `GET`, `tests/test_proxy.py`; the `gmail.` operations send only
+  C2); `tests/test_catalog.py` (`test_catalog_entries`: the operation set is exactly these eighteen entries, all
+  read-only but the hosted-only `shell.run` and `browser.act`; `github.read` makes one `GET`, `tests/test_proxy.py`; the `gmail.` operations send only
   read-only IMAP commands, `tests/test_gmail.py`); `tests/test_policy.py` (`test_fresh_policy`: only `host.describe` is on after install);
   `tests/test_pair.py` (`test_new_pair_starts_from_fresh_policy`,
   `test_previous_policy_archived_not_applied`: only `host.describe` is on after a new pair, and the
@@ -82,7 +82,9 @@ backstop ([VERIFYING.md](VERIFYING.md) says what each guard cannot see).
 **The one exception to C1 and to "never runs a shell" (2026-12-24).** In a hosted sandbox, a computer
 Lucille runs for a user who has none of their own on, one operation, `shell.run`, runs a shell command
 Lucille wrote ([decisions/0006](decisions/0006-hosted-mode.md)). The claim in [PRIVACY.md](PRIVACY.md) says so,
-and says it exists nowhere else.
+and says it exists nowhere else. The four `browser.` operations exist by the same rule and nowhere else
+([decisions/0007](decisions/0007-hosted-browser.md); 2027-01-01): they use that computer's own browser. Their
+tests are `tests/test_hosted.py` and the browser tests in `tests/test_hosted_image.py`.
 - Code: `src/lucille_host/hosted.py` (the rule: Linux, not uid 0, `/etc/lucille-host/hosted` a regular
   file of uid 0 that group and others cannot write, in folders of uid 0 that they cannot write, first line
   `lucille-host-hosted/1`, and the host's own user cannot write it; the path is a constant);

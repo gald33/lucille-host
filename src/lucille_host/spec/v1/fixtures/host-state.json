@@ -15,7 +15,11 @@
     "whatsapp.chats",
     "whatsapp.search",
     "whatsapp.read",
-    "shell.run"
+    "shell.run",
+    "browser.open",
+    "browser.read",
+    "browser.act",
+    "browser.screenshot"
   ],
   "roots": [
     "docs"

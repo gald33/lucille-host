@@ -136,7 +136,7 @@ The AST lint is unchanged: the host starts a process only in `_exec.py`, and `sh
 - Whether `files.read`, `files.write` and `files.list` come, and whether they are hosted-only.
 - A CPU limit for `shell.run`, beside its wall-clock one. The host has none for any operation; a sandbox
   limit (cgroups) can cap it, and the image README says the provisioner should.
-- Whether the browser and its live view are operations of this host (Lucille's plan treats them as later).
+- The browser was decided in [0007](0007-hosted-browser.md); its live view is still open.
 - How a hosted host is told it was moved to another sandbox: its pair is Lucille's to end and remake.
 
 ## 7. Pairing with nobody there

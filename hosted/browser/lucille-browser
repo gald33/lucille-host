@@ -1,0 +1,659 @@
+#!/usr/bin/python3 -I
+"""The hosted sandbox's browser (decisions/0007): ``lucille-browser -- <operation> <args as JSON>``.
+
+It is the program the catalog's ``browser.`` operations run. It writes one JSON document and ends.
+The browser itself outlives it: the first call starts a server, in a session of its own, that holds
+Chromium (on a virtual display) until the container stops, so what one operation opened the next one
+can read. Chromium is driven over the DevTools protocol on a pipe, never on a port, so no page and no
+other user can reach it. Nothing but Python's standard library is used.
+
+Exit codes: 0 with a document, which is either a page, a picture, or ``needs_approval``; 2 with
+``{"error": <code>}`` when the operation could not be done.
+
+An act that would pay, delete, sign up or in, or send something is not done. The answer says
+``needs_approval``, what it would do and a one-time ``approval`` token; the same act with that token is
+done only if the page, the element and every value in the form are still what the answer showed. Who
+may pass the token is Lucille's to decide (the user's tap), and this program cannot check it.
+
+A password, a card number or a one-time code is never typed here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import fcntl
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+RUNTIME = f"/tmp/lucille-browser-{os.getuid()}"
+SOCKET = f"{RUNTIME}/socket"
+PROFILE = os.path.join(os.environ.get("HOME") or "/home/lucille", ".browser")
+CHROMIUM = "/usr/bin/chromium"
+SIZE = (1280, 900)
+# The most a document's JSON may measure once it is itself a JSON string, as the host measures its
+# streams (spec/PROTOCOL.md section 13): under 64 KiB, and the whole document always arrives.
+DOCUMENT_MAX = 64000
+# How much of a page one answer holds, in characters. `from` reads on.
+TEXT_MAX = 12000
+URL_MAX = 1024
+START_S = 40.0
+LOAD_S = 25.0
+SETTLE_S = 8.0
+OPERATIONS = ("open", "read", "act", "screenshot")
+CALL_S = 60.0
+
+
+class Refused(Exception):
+    """The operation was not done; the code is one of a closed set."""
+
+    def __init__(self, code: str, **more: str) -> None:
+        super().__init__(code)
+        self.document = {"error": code, **more}
+
+
+def size(text: str) -> int:
+    return len(json.dumps(text, ensure_ascii=True))
+
+
+def dumps(document: dict) -> str:
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":"))
+
+
+def web_address(url: str) -> bool:
+    """Whether ``url`` is a plain http or https address, with no user name in it."""
+    if len(url) > URL_MAX or re.search(r"[^!-\[\]-~]", url):
+        return False
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        _ = parts.port
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(host) and "@" not in parts.netloc
+
+
+# --- the DevTools protocol, over a pipe -----------------------------------------------------------
+
+
+class Gone(Exception):
+    """Chromium closed the pipe."""
+
+
+class DevTools:
+    def __init__(self, reader: asyncio.StreamReader, out: int) -> None:
+        self._reader = reader
+        self._out = out
+        self._next = 0
+        self._waiting: dict[int, asyncio.Future] = {}
+        self.on_event = lambda method, params, session: None
+        self.task = asyncio.ensure_future(self._read())
+
+    async def _read(self) -> None:
+        try:
+            while True:
+                raw = await self._reader.readuntil(b"\0")
+                message = json.loads(raw[:-1])
+                if "id" in message:
+                    waiter = self._waiting.pop(message["id"], None)
+                    if waiter is not None and not waiter.done():
+                        waiter.set_result(message)
+                else:
+                    self.on_event(
+                        message["method"], message.get("params", {}), message.get("sessionId")
+                    )
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, OSError):
+            pass
+        finally:
+            for waiter in self._waiting.values():
+                if not waiter.done():
+                    waiter.set_exception(Gone())
+            self._waiting.clear()
+
+    def post(self, method: str, session: str | None = None, **params: object) -> asyncio.Future:
+        if self.task.done():
+            raise Gone()
+        self._next += 1
+        message: dict = {"id": self._next, "method": method, "params": params}
+        if session:
+            message["sessionId"] = session
+        waiter = asyncio.get_running_loop().create_future()
+        self._waiting[self._next] = waiter
+        data = json.dumps(message).encode() + b"\0"
+        while data:
+            data = data[os.write(self._out, data) :]
+        return waiter
+
+    async def call(self, method: str, session: str | None = None, **params: object) -> dict:
+        answer = await asyncio.wait_for(self.post(method, session, **params), CALL_S)
+        if "error" in answer:
+            raise Refused("browser_error")
+        return answer["result"]
+
+
+# --- the browser ----------------------------------------------------------------------------------
+
+
+class Browser:
+    """One Chromium, one tab at a time: the newest one a page opened, or the last left open."""
+
+    def __init__(self) -> None:
+        self.cdp: DevTools | None = None
+        self.tabs: dict[str, str] = {}  # target -> session, oldest first
+        self.world: dict[str, int] = {}  # session -> the isolated world's execution context
+        self.status: dict[str, int] = {}
+        self.main: dict[str, str] = {}  # session -> main frame
+        self.said: list[str] = []
+        self.token: str | None = None
+        self.token_of: tuple[str, int] | None = None
+        self.pending: dict | None = None
+        self.approved = False
+        self.questioned = False
+        self.script = open(os.path.join(HERE, "walk.js"), encoding="utf-8").read()
+
+    async def start(self) -> None:
+        display = ":77"
+        subprocess.Popen(
+            ["/usr/bin/Xvfb", display, "-screen", "0", f"{SIZE[0]}x{SIZE[1]}x24", "-nolisten", "tcp"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        ends = time.monotonic() + 15
+        while not os.path.exists("/tmp/.X11-unix/X77"):
+            if time.monotonic() > ends:
+                raise Refused("browser_not_started")
+            await asyncio.sleep(0.05)
+        # A container that stopped hard leaves Chromium's lock on the volume, naming a computer that
+        # is gone.
+        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+            try:
+                os.unlink(os.path.join(PROFILE, name))
+            except FileNotFoundError:
+                pass
+        to_read, to_write = os.pipe()
+        from_read, from_write = os.pipe()
+
+        def descriptors() -> None:
+            # Chromium reads commands on 3 and writes answers on 4.
+            a, b = fcntl.fcntl(to_read, fcntl.F_DUPFD, 20), fcntl.fcntl(from_write, fcntl.F_DUPFD, 20)
+            os.dup2(a, 3)
+            os.dup2(b, 4)
+
+        environment = {
+            "DISPLAY": display,
+            "HOME": os.path.dirname(PROFILE),
+            "PATH": "/usr/bin:/bin",
+            "LANG": "C.UTF-8",
+        }
+        subprocess.Popen(
+            [
+                CHROMIUM,
+                "--remote-debugging-pipe",
+                f"--user-data-dir={PROFILE}",
+                # Chromium's own sandbox needs user namespaces or a setuid helper, and the container
+                # gives neither. The container's gVisor sandbox is the boundary (decisions/0007 §4).
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-gpu",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-background-networking",
+                "--disable-component-update",
+                "--disable-sync",
+                "--disable-extensions",
+                "--disable-session-crashed-bubble",
+                "--hide-crash-restore-bubble",
+                "--password-store=basic",
+                "--disable-features=Translate,MediaRouter,AutofillServerCommunication",
+                "--disable-save-password-bubble",
+                "--deny-permission-prompts",
+                "--mute-audio",
+                f"--window-size={SIZE[0]},{SIZE[1]}",
+                "--window-position=0,0",
+                "about:blank",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=environment,
+            close_fds=False,
+            preexec_fn=descriptors,
+        )
+        os.close(to_read)
+        os.close(from_write)
+        reader = asyncio.StreamReader(limit=64 * 1024 * 1024)
+        await asyncio.get_running_loop().connect_read_pipe(
+            lambda: asyncio.StreamReaderProtocol(reader), os.fdopen(from_read, "rb", 0)
+        )
+        self.cdp = DevTools(reader, to_write)
+        self.cdp.on_event = self._event
+        await self.cdp.call("Browser.setDownloadBehavior", behavior="deny")
+        await self.cdp.call(
+            "Target.setAutoAttach",
+            autoAttach=True,
+            waitForDebuggerOnStart=False,
+            flatten=True,
+            filter=[{"type": "page"}],
+        )
+        await self.cdp.call("Target.setDiscoverTargets", discover=True)
+        ends = time.monotonic() + START_S
+        while not any(self.main.get(s) for s in self.tabs.values()):
+            if time.monotonic() > ends:
+                raise Refused("browser_not_started")
+            await asyncio.sleep(0.05)
+
+    def _event(self, method: str, params: dict, session: str | None) -> None:
+        if method == "Target.attachedToTarget" and params["targetInfo"]["type"] == "page":
+            self.tabs[params["targetInfo"]["targetId"]] = params["sessionId"]
+            asyncio.ensure_future(self._attach(params["sessionId"]))
+        elif method == "Target.detachedFromTarget":
+            for target, held in list(self.tabs.items()):
+                if held == params["sessionId"]:
+                    del self.tabs[target]
+        elif session is None:
+            return
+        elif method == "Page.frameNavigated" and "parentId" not in params["frame"]:
+            self.main[session] = params["frame"]["id"]
+            self.world.pop(session, None)
+        elif method == "Runtime.executionContextsCleared":
+            self.world.pop(session, None)
+        elif method == "Network.responseReceived" and params.get("type") == "Document":
+            if params.get("frameId") == self.main.get(session):
+                self.status[session] = params["response"]["status"]
+        elif method == "Page.javascriptDialogOpening":
+            # "Delete this?" is the user's to answer: it is agreed to only while an act they
+            # approved is being done. Otherwise the same act then needs approval.
+            kind = params["type"]
+            if kind != "beforeunload":
+                self.said.append(f"{kind}: {params['message'][:300]}")
+            if kind == "confirm" and not self.approved:
+                self.questioned = True
+            agreed = kind in ("alert", "beforeunload") or (kind == "confirm" and self.approved)
+            self.cdp.post("Page.handleJavaScriptDialog", session, accept=agreed)
+
+    async def _attach(self, session: str) -> None:
+        try:
+            for method in ("Page.enable", "Runtime.enable", "Network.enable"):
+                await self.cdp.call(method, session)
+            tree = await self.cdp.call("Page.getFrameTree", session)
+            self.main[session] = tree["frameTree"]["frame"]["id"]
+        except (Refused, Gone, asyncio.TimeoutError):
+            pass
+
+    @property
+    def session(self) -> str:
+        ready = [s for s in self.tabs.values() if self.main.get(s)]
+        if not ready:
+            raise Gone()
+        return ready[-1]
+
+    async def js(self, expression: str) -> object:
+        """A call into walk.js, in an isolated world of the current page."""
+        session = self.session
+        for again in (True, False):
+            context = self.world.get(session)
+            if context is None:
+                made = await self.cdp.call(
+                    "Page.createIsolatedWorld",
+                    session,
+                    frameId=self.main[session],
+                    worldName="lucille",
+                )
+                context = made["executionContextId"]
+                await self.cdp.call(
+                    "Runtime.evaluate", session, expression=self.script, contextId=context
+                )
+                self.world[session] = context
+            try:
+                done = await self.cdp.call(
+                    "Runtime.evaluate",
+                    session,
+                    expression=expression,
+                    contextId=context,
+                    returnByValue=True,
+                )
+            except Refused:
+                # The page went away between the two calls.
+                self.world.pop(session, None)
+                if again:
+                    continue
+                raise
+            if "exceptionDetails" in done:
+                raise Refused("page_error")
+            return done["result"].get("value")
+        raise Refused("page_error")
+
+    async def settle(self, most: float) -> None:
+        """Wait for the page to be loaded and to stop changing, at most ``most`` seconds."""
+        ends = time.monotonic() + most
+        last, same = None, 0
+        while time.monotonic() < ends and same < 3:
+            await asyncio.sleep(0.25)
+            try:
+                now = await self.js(
+                    "[document.readyState, location.href, document.body?.innerText.length || 0,"
+                    " document.getElementsByTagName('*').length].join()"
+                )
+            except (Refused, Gone):
+                last, same = None, 0
+                continue
+            done = isinstance(now, str) and now.startswith("complete")
+            same = same + 1 if done and now == last else 0
+            last = now
+
+    async def page(self, start: int | None = None) -> dict:
+        """The page as a document, from character ``start`` (where its main part starts when not
+        given), with a new token for its numbers."""
+        text, main = await self.js("__lucille.read()")
+        if start is None:
+            start = main
+        where = await self.js("[location.href, document.title]")
+        self.token = secrets.token_hex(6)
+        self.token_of = (self.session, self.world[self.session])
+        self.pending = None
+        document: dict = {
+            "url": where[0][:URL_MAX],
+            "title": where[1][:300],
+            "status": self.status.get(self.session),
+            "page": self.token,
+            "length": len(text),
+            "from": start,
+            "text": "",
+        }
+        if self.said:
+            document["dialogs"], self.said = self.said[:5], []
+        part = text[start : start + TEXT_MAX]
+        while True:
+            document["text"] = part
+            document["next"] = start + len(part) if start + len(part) < len(text) else None
+            over = size(dumps(document)) - DOCUMENT_MAX
+            if over <= 0:
+                return document
+            part = part[: max(0, len(part) - over // 7 - 1)]
+
+    # --- the operations ---
+
+    async def open(self, url: str) -> dict:
+        if not web_address(url):
+            raise Refused("bad_address")
+        # One tab: whatever else was opened is closed.
+        session = self.session
+        for target, held in list(self.tabs.items()):
+            if held != session:
+                self.cdp.post("Target.closeTarget", targetId=target)
+        self.status.pop(session, None)
+        self.said = []
+        try:
+            done = await asyncio.wait_for(
+                self.cdp.call("Page.navigate", session, url=url), LOAD_S
+            )
+        except asyncio.TimeoutError:
+            raise Refused("page_too_slow") from None
+        if done.get("isDownload"):
+            raise Refused("downloads_not_supported")
+        if done.get("errorText"):
+            raise Refused("page_not_reached", reason=str(done["errorText"])[:80])
+        await self.settle(SETTLE_S)
+        return await self.page()
+
+    async def read(self, start: int) -> dict:
+        await self._on_the_web()
+        return await self.page(start)
+
+    async def _on_the_web(self) -> None:
+        if not str(await self.js("location.href")).startswith(("http://", "https://")):
+            raise Refused("no_page_open")
+
+    async def screenshot(self) -> dict:
+        await self._on_the_web()
+        where = await self.js("[location.href, document.title]")
+        for quality, scale in ((60, 1), (40, 1), (40, 0.75), (30, 0.6), (20, 0.5)):
+            shot = await self.cdp.call(
+                "Page.captureScreenshot",
+                self.session,
+                format="jpeg",
+                quality=quality,
+                clip={"x": 0, "y": 0, "width": SIZE[0], "height": SIZE[1], "scale": scale},
+            )
+            document = {
+                "url": where[0][:URL_MAX],
+                "title": where[1][:300],
+                "media_type": "image/jpeg",
+                "bytes": len(base64.b64decode(shot["data"])),
+                "data": shot["data"],
+            }
+            if size(dumps(document)) <= DOCUMENT_MAX:
+                return document
+        raise Refused("picture_too_large")
+
+    async def _key(self, name: str, code: int, text: str | None = None) -> None:
+        more = {"text": text} if text else {}
+        for kind in ("keyDown", "keyUp"):
+            await self.cdp.call(
+                "Input.dispatchKeyEvent",
+                self.session,
+                type=kind,
+                key=name,
+                code=name,
+                windowsVirtualKeyCode=code,
+                **(more if kind == "keyDown" else {}),
+            )
+
+    async def act(self, args: dict) -> dict:
+        action, ref = args["action"], args.get("ref", 0)
+        text, approval = args.get("text", ""), args.get("approval")
+        await self._on_the_web()
+        session = self.session
+        if args["page"] != self.token or self.token_of != (session, self.world.get(session)):
+            raise Refused("page_changed")
+        if action in ("type", "select") and not text:
+            raise Refused("text_needed")
+        if action == "scroll":
+            sign = "-" if text == "up" else ""
+            await self.js(f"window.scrollBy({{top: {sign}innerHeight * 0.8, behavior: 'instant'}})")
+            await self.settle(SETTLE_S)
+            return await self.page()
+        if action == "back":
+            history = await self.cdp.call("Page.getNavigationHistory", session)
+            at = history["currentIndex"] - 1
+            if at < 0 or not web_address(history["entries"][at]["url"]):
+                raise Refused("nothing_to_go_back_to")
+            entry = history["entries"][at]["id"]
+            await self.cdp.call("Page.navigateToHistoryEntry", session, entryId=entry)
+            await self.settle(SETTLE_S)
+            return await self.page()
+        found = await self.js(f"__lucille.look({ref}, {json.dumps(action)})")
+        if found.get("error"):
+            raise Refused(found["error"])
+        what, facts = found["consequence"], found["facts"]
+        held, self.pending = self.pending, None
+        if approval is not None:
+            if held is None or not secrets.compare_digest(approval, held["approval"]):
+                raise Refused("approval_not_valid")
+            if (held["ref"], held["what"], held["facts"]) != (ref, what, facts):
+                raise Refused("page_changed")
+        elif what is not None:
+            return self._ask(ref, what, facts)
+        self.approved, self.questioned = approval is not None, False
+        try:
+            await self._do(action, ref, text)
+            await self.settle(SETTLE_S)
+        finally:
+            self.approved = False
+        if self.questioned:
+            try:
+                await self.js(f"__lucille.S.asks.add(__lucille.S.refs[{ref - 1}]) && 1")
+            except Refused:
+                pass  # The page went away, and its question with it.
+        return await self.page()
+
+    async def _do(self, action: str, ref: int, text: str) -> None:
+        session = self.session
+        if action == "type":
+            if not await self.js(f"__lucille.focusForTyping({ref})"):
+                raise Refused("not_a_field")
+            await self.cdp.call("Input.insertText", session, text=text)
+        elif action == "select":
+            if not await self.js(f"__lucille.choose({ref}, {json.dumps(text)})"):
+                raise Refused("no_such_choice")
+        elif action == "enter":
+            await self.js(f"__lucille.focus({ref})")
+            await self._key("Enter", 13, "\r")
+        else:
+            at = await self.js(f"__lucille.point({ref})")
+            if at is None:
+                raise Refused("not_visible")
+            if at["covered"]:
+                raise Refused("covered", by=at["by"])
+            for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+                await self.cdp.call(
+                    "Input.dispatchMouseEvent",
+                    session,
+                    type=kind,
+                    x=at["x"],
+                    y=at["y"],
+                    **({} if kind == "mouseMoved" else {"button": "left", "clickCount": 1}),
+                )
+
+    def _ask(self, ref: int, what: str, facts: dict) -> dict:
+        approval = secrets.token_hex(16)
+        self.pending = {"approval": approval, "ref": ref, "what": what, "facts": facts}
+        document = {"needs_approval": what, "approval": approval, "page": self.token, **facts}
+        if size(dumps(document)) > DOCUMENT_MAX:
+            # It could not be shown whole, so it cannot be approved.
+            self.pending = None
+            raise Refused("too_much_to_show")
+        return document
+
+
+# --- the server and the call ----------------------------------------------------------------------
+
+
+async def serve(listening: socket.socket) -> None:
+    browser = Browser()
+    turn = asyncio.Lock()
+    over = asyncio.Event()
+    started = asyncio.ensure_future(browser.start())
+
+    async def answer(request: dict) -> dict:
+        await asyncio.shield(started)
+        operation, args = request["operation"], request["args"]
+        if operation == "open":
+            return await browser.open(args["url"])
+        if operation == "read":
+            return await browser.read(args.get("from", 0))
+        if operation == "screenshot":
+            return await browser.screenshot()
+        return await browser.act(args)
+
+    async def one(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            request = json.loads(await reader.readline())
+            async with turn:
+                try:
+                    document = await answer(request)
+                except Refused as refused:
+                    document = refused.document
+                except asyncio.TimeoutError:
+                    document = {"error": "page_too_slow"}
+                except Gone:
+                    # Chromium ended. The next call starts another.
+                    document = {"error": "browser_ended"}
+                if document.get("error") in ("browser_ended", "browser_not_started"):
+                    over.set()
+            writer.write(dumps(document).encode() + b"\n")
+            await writer.drain()
+        except (OSError, ValueError, KeyError):
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_unix_server(one, sock=listening, limit=1024 * 1024)
+    async with server:
+        await over.wait()
+        await asyncio.sleep(0.5)
+
+
+def begin_server() -> None:
+    """Start the server, in a session of its own, unless one is listening."""
+    os.makedirs(RUNTIME, mode=0o700, exist_ok=True)
+    info = os.lstat(RUNTIME)
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Refused("browser_not_started")
+    with open(f"{RUNTIME}/lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            connect().close()
+            return
+        except OSError:
+            pass
+        try:
+            os.unlink(SOCKET)
+        except FileNotFoundError:
+            pass
+        listening = socket.socket(socket.AF_UNIX)
+        listening.bind(SOCKET)
+        listening.listen(8)
+        if os.fork() != 0:
+            listening.close()
+            return
+        # The server: nothing of the call's is kept, its lock and its output among them.
+        os.setsid()
+        empty = os.open(os.devnull, os.O_RDWR)
+        for stream in (0, 1, 2):
+            os.dup2(empty, stream)
+        os.close(lock.fileno())
+        code = 1
+        try:
+            asyncio.run(serve(listening))
+            code = 0
+        finally:
+            try:
+                os.killpg(0, 9)
+            finally:
+                os._exit(code)
+
+
+def connect() -> socket.socket:
+    client = socket.socket(socket.AF_UNIX)
+    try:
+        client.connect(SOCKET)
+    except OSError:
+        client.close()
+        raise
+    return client
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3 or argv[0] != "--" or argv[1] not in OPERATIONS:
+        print("usage: lucille-browser -- open|read|act|screenshot <args as JSON>", file=sys.stderr)
+        return 64
+    request = {"operation": argv[1], "args": json.loads(argv[2])}
+    try:
+        begin_server()
+        with connect() as client:
+            client.sendall(json.dumps(request).encode() + b"\n")
+            raw = b""
+            while chunk := client.recv(65536):
+                raw += chunk
+        document = json.loads(raw) if raw else {"error": "browser_ended"}
+    except Refused as refused:
+        document = refused.document
+    except OSError:
+        document = {"error": "browser_ended"}
+    sys.stdout.reconfigure(encoding="utf-8")
+    print(dumps(document))
+    return 2 if "error" in document else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

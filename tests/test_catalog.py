@@ -67,6 +67,10 @@ def test_catalog_entries() -> None:
         "whatsapp.search",
         "whatsapp.read",
         "shell.run",
+        "browser.open",
+        "browser.read",
+        "browser.act",
+        "browser.screenshot",
     }
     with pytest.raises(TypeError):
         OPERATIONS["host.shell"] = OPERATIONS["host.describe"]  # type: ignore[index]
@@ -236,6 +240,10 @@ HASHES = {
     "whatsapp.search": "8383da84e11153197ffb8afe051911d74f4557c46d1b896e9b727dfcda720877",
     "whatsapp.read": "97936988b22b2c5aab0c6b55a9e9649ab68f15413852260685faa3a582faf787",
     "shell.run": "a4c7760f3d38494a1ab1d725a62f60b4b8e6daffc9796a36df5c80e4d0e30060",
+    "browser.open": "ae5c5269b857849d8e3c1c21f6cc725057ad2e25bd43e3765dc0f09f17ba3b31",
+    "browser.read": "aa5ba92574309e9726c4c87d14ab8b404c0e02ee5ade3faa20b16ef756c81291",
+    "browser.act": "bb450b33e17abadc3386679eac6c051d4b4db7b20251af39f9e1650d533f162a",
+    "browser.screenshot": "2b209a80ab091a7e5b276f7375c30608225c735b1ea6b98290c49df80b2bac8f",
 }
 VERSION_BEFORE_WORDS = "06fe2f327b0916227970e377eaad94b064a7631bd7ff2696b3cef675bd607f35"
 VERSION_WITH_GITHUB_READ = "49f81c2d24e04c15a0b38268434523da60ee4cb5bbb8283c8f4f725e15711652"
@@ -244,6 +252,7 @@ VERSION_WITH_FILES_SEARCH = "fbb41771c2e57bd99a0873ac65bf852a3bff6d529efa9636ae4
 VERSION_WITH_ASK = "ffda8ab1c65ac3fe446d714994d43456b40baa37f3c1d87c64a33bdc6d5d255a"
 VERSION_WITH_WHATSAPP = "1221a152bfefb79852addb6fa594ab9afe2b957736e2bd86c6754247cf6d878c"
 VERSION_WITH_SHELL = "149abf35970801fae1c80cf3de865d8fb1f051ca6cc7129ba35b9c38aecddd11"
+VERSION_WITH_BROWSER = "ad0ce5fe539d882d229ca1d7afbd7c5f5da76bdfd3d7c3c49eb24e8e496fe5fd"
 
 
 def _with_about(op: Operation, **changes: Any) -> Operation:
@@ -252,9 +261,11 @@ def _with_about(op: Operation, **changes: Any) -> Operation:
 
 def test_copy_fields_outside_definition_hash() -> None:
     assert {name: op.definition_hash for name, op in OPERATIONS.items()} == HASHES
-    assert CATALOG_VERSION == VERSION_WITH_SHELL
+    assert CATALOG_VERSION == VERSION_WITH_BROWSER
     assert CATALOG_VERSION == catalog_version(tuple(OPERATIONS.values()))
-    before_shell = tuple(op for op in OPERATIONS.values() if op.name != "shell.run")
+    before_browser = tuple(op for op in OPERATIONS.values() if not op.name.startswith("browser."))
+    assert catalog_version(before_browser) == VERSION_WITH_SHELL
+    before_shell = tuple(op for op in before_browser if op.name != "shell.run")
     assert catalog_version(before_shell) == VERSION_WITH_WHATSAPP
     before_whatsapp = tuple(op for op in before_shell if not op.name.startswith("whatsapp."))
     assert catalog_version(before_whatsapp) == VERSION_WITH_ASK
@@ -445,9 +456,9 @@ _AVAILABLE = Operation.available
 
 
 def _available_here(op: Operation, os_family: str, interpreter: str | None = None) -> bool:
-    # shell.run is available only in a hosted sandbox, which these decisions are not about: the
+    # The hosted-only entries are available only in a sandbox, not what these decisions are on: the
     # fixtures that name it say, by their host state, whether the host modelled is in one.
-    return op.name in ("files.search", "shell.run") or _AVAILABLE(op, os_family, interpreter)
+    return op.hosted_only or op.name == "files.search" or _AVAILABLE(op, os_family, interpreter)
 
 
 @pytest.mark.parametrize("path", DECIDED_HERE, ids=lambda p: p.stem)

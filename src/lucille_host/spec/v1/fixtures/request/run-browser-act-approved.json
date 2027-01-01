@@ -1,0 +1,23 @@
+{
+  "description": "browser.act with the approval a needs_approval answer gave.",
+  "valid": true,
+  "schema_valid": true,
+  "expect": {
+    "reply": {
+      "status": "done"
+    }
+  },
+  "body": {
+    "v": "lucille.exec/1",
+    "dir": "request",
+    "job_id": "00000000-0000-4000-8000-000000001705",
+    "op": "browser.act",
+    "args": {
+      "page": "0123456789ab",
+      "action": "click",
+      "ref": 9,
+      "approval": "0123456789abcdef0123456789abcdef"
+    },
+    "not_after": 1767229200
+  }
+}

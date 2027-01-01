@@ -9,6 +9,7 @@ image already built, to test that one.
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -19,6 +20,7 @@ import tarfile
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -123,17 +125,21 @@ def test_nothing_secret_is_named_or_copied_in() -> None:
         "LICENSE",
         "src",
         "hosted/entrypoint.sh",
+        "hosted/browser",
         "/opt/lucille-host",  # from the build stage, not from the context
     }
     assert not any(line.startswith("ADD ") for line in lines)
     assert not [line for line in lines if "ARG" in line.split()[:1] and SECRET_NAME.search(line)]
 
 
-def test_the_entrypoint_enables_three_operations_and_one_folder_only() -> None:
+def test_the_entrypoint_enables_seven_operations_and_one_folder_only() -> None:
     text = ENTRYPOINT.read_text(encoding="utf-8")
     assert "set -eu" in text
     assert re.findall(r"ops enable", text) == ["ops enable"]
-    assert "for op in files.sha256 shell.run; do" in text
+    assert (
+        "for op in files.sha256 shell.run "
+        "browser.open browser.read browser.act browser.screenshot; do" in text
+    )
     assert re.findall(r"roots add (\S+)", text) == ["work"]
     assert text.rstrip().endswith('exec "$host" "$@"')
     assert not SECRET.search(text.encode())
@@ -241,7 +247,7 @@ def test_the_host_in_the_image_is_hosted_and_root_in_it_is_not(image: str) -> No
     assert _run(image, "-c", probe, user="0", entrypoint=python).strip() == "False"
 
 
-def test_the_policy_the_entrypoint_writes_is_three_operations_on_one_folder(image: str) -> None:
+def test_the_policy_the_entrypoint_writes_is_seven_operations_on_one_folder(image: str) -> None:
     listed = [json.loads(line) for line in _run(image, "--json", "ops", "list").splitlines()]
     states = {found["name"]: found["state"] for found in listed if found.get("type") == "op"}
     assert states["shell.run"] == "enabled" and states["files.sha256"] == "enabled"
@@ -250,6 +256,10 @@ def test_the_policy_the_entrypoint_writes_is_three_operations_on_one_folder(imag
         "host.describe",
         "files.sha256",
         "shell.run",
+        "browser.open",
+        "browser.read",
+        "browser.act",
+        "browser.screenshot",
     ]
     roots = [json.loads(line) for line in _run(image, "--json", "roots", "list").splitlines()]
     assert [r["alias"] for r in roots if r.get("type") == "root"] == ["work"]
@@ -317,3 +327,252 @@ def test_no_credential_is_in_any_layer(image: str) -> None:
         {n.split("/")[2] for n in seen if n.startswith("home/lucille/") and n.count("/") > 2}
     )
     assert set(home) <= {".bash_logout", ".bashrc", ".profile", "work"}, home
+
+
+# --- the browser (decisions/0007), driven in the image against a site inside the container --------
+
+_SITE = (
+    "import http.server\nPAGE = "
+    + repr(
+        """<!doctype html><meta charset=utf-8><title>Shop</title>
+<h1>Hello \u05e9\u05dc\u05d5\u05dd</h1>
+<p><a href="/two">Second page</a> <a href="/new" target=_blank>Popup</a></p>
+<div style="display:none">HIDDEN</div>
+<button onclick="o.textContent='menu opened'">Show menu</button><div id=o></div>
+<form action=/search><input name=q placeholder="Find a thing"><button>Go</button></form>
+<form action=/contact method=post><input type=email name=email placeholder="Your email">
+<textarea name=msg aria-label="Your message"></textarea><button>Enviar</button></form>
+<button onclick="o.textContent='paid'">Buy now</button>
+<button onclick="if(confirm('Sure?'))o.textContent='gone'">Delete account</button>
+<button onclick="if(confirm('Really?'))o.textContent='zapped'">Zap</button>
+<a href="#" onclick="o.textContent='posted it'">Post it</a> <a href="#part">Jump down</a>
+<form><input type=password placeholder=Password><button>Enter here</button></form>
+<select aria-label=Size><option>Small<option>Large</select>
+<span contenteditable aria-label=Chat style="display:inline-block;width:99px;height:20px"></span>
+<button onclick="o.textContent='chatted'">\u27a4</button>
+<iframe srcdoc="<p>framed words <button onclick='this.textContent=1'>In frame</button>"></iframe>"""
+    )
+    + r"""
+class H(http.server.BaseHTTPRequestHandler):
+    def reply(self, text):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(text.encode())
+    def do_GET(self):
+        long = "<p>" + "\u05d0\u05d1\u05d2 " * 9000
+        menu = "<nav>menu words</nav><main><h1>The story</h1></main>"
+        self.reply({"/": PAGE, "/long": long, "/main": menu}.get(self.path, "<p>at " + self.path))
+    def do_POST(self):
+        self.reply("<p>got " + self.rfile.read(int(self.headers["Content-Length"])).decode())
+http.server.ThreadingHTTPServer(("127.0.0.1", 8000), H).serve_forever()
+"""
+)
+
+
+# A local run can ask for gVisor, where the image really runs: LUCILLE_HOST_IMAGE_RUNTIME=runsc.
+_RUNTIME = (
+    ("--runtime", os.environ["LUCILLE_HOST_IMAGE_RUNTIME"])
+    if os.environ.get("LUCILLE_HOST_IMAGE_RUNTIME")
+    else ()
+)
+
+
+class _Browser:
+    """The image's browser program, called as the host calls it, one process a call."""
+
+    def __init__(self, container: str) -> None:
+        self.container = container
+        self.page: dict[str, Any] = {}
+
+    def call(self, operation: str, **args: Any) -> dict[str, Any]:
+        done = _docker(
+            "exec",
+            self.container,
+            "/usr/local/bin/lucille-browser",
+            "--",
+            operation,
+            json.dumps(args),
+            timeout=130,
+        )
+        assert done.stdout, done.stderr.decode(errors="replace")[-2000:]
+        text = done.stdout.decode()
+        assert len(json.dumps(text)) <= 65536  # one stream's cap, spec/PROTOCOL.md section 13
+        found: dict[str, Any] = json.loads(text)
+        assert done.returncode == (2 if "error" in found else 0)
+        if "text" in found:
+            self.page = found
+        return found
+
+    def home(self) -> None:
+        assert self.call("open", url="http://127.0.0.1:8000/")["title"] == "Shop"
+
+    def ref(self, name: str) -> int:
+        found = re.search(r"\[(\d+):\w+ \"" + re.escape(name), self.page["text"])
+        assert found, (name, self.page["text"])
+        return int(found.group(1))
+
+    def act(self, action: str, name: str | None = None, **more: Any) -> dict[str, Any]:
+        if name is not None:
+            more["ref"] = self.ref(name)
+        return self.call("act", page=self.page["page"], action=action, **more)
+
+    def approve(self, name: str, asked: dict[str, Any]) -> dict[str, Any]:
+        return self.act("click", name, approval=asked["approval"])
+
+
+@pytest.fixture(scope="module")
+def browser(image: str) -> Iterator[_Browser]:
+    name = f"lucille-host-browser-{uuid.uuid4().hex[:12]}"
+    # The limits a hosted computer has.
+    started = _docker(
+        *("run", "-d", "--init", "--name", name, "--cpus", "1", "--memory", "2048m"),
+        *("--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"),
+        *("--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m"),
+        *("--tmpfs", "/home/lucille:rw,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=700"),
+        *("--workdir", "/", *_RUNTIME, "--entrypoint", "/usr/bin/python3", image, "-c", _SITE),
+    )
+    assert started.returncode == 0, started.stderr.decode(errors="replace")
+    try:
+        yield _Browser(name)
+    finally:
+        _docker("rm", "-f", name)
+
+
+def test_the_browser_reads_a_page_as_text_with_numbers(browser: _Browser) -> None:
+    browser.home()
+    text = browser.page["text"]
+    assert text.startswith("# Hello \u05e9\u05dc\u05d5\u05dd") and "HIDDEN" not in text
+    assert ':link "Second page"]' in text and ':button "Buy now"]' in text
+    assert "framed words" in text and ':button "In frame"]' in text
+    assert browser.page["status"] == 200 and browser.page["next"] is None
+    assert browser.act("click", "In frame")["text"].count(':button "1"]') == 1
+
+
+def test_a_harmless_act_is_done_and_a_number_from_an_old_page_is_not_used(
+    browser: _Browser,
+) -> None:
+    browser.home()
+    old = browser.page["page"]
+    assert "menu opened" in browser.act("click", "Show menu")["text"]
+    assert browser.call("act", page=old, action="click", ref=1) == {"error": "page_changed"}
+    assert 'Size" = "Large"' in browser.act("select", "Size", text="Large")["text"]
+    assert browser.act("click", "Jump down")["title"] == "Shop"
+    assert browser.act("click", "Second page")["text"] == "at /two"
+    assert browser.act("back")["title"] == "Shop"
+    browser.act("type", "Find a thing", text="hats")
+    assert browser.act("enter", "Find a thing")["text"] == "at /search?q=hats"
+    browser.home()
+    assert browser.act("click", "Popup")["text"] == "at /new"
+
+
+@pytest.mark.parametrize(
+    ("name", "what", "after"),
+    [
+        ("Buy now", "pay", "paid"),
+        ("Delete account", "delete", "gone"),
+        ("Post it", "send", "posted it"),
+    ],
+)
+def test_an_act_that_pays_or_deletes_waits_for_its_own_approval(
+    browser: _Browser, name: str, what: str, after: str
+) -> None:
+    browser.home()
+    assert browser.act("click", name)["needs_approval"] == what
+    assert browser.act("click", name, approval="0" * 32) == {"error": "approval_not_valid"}
+    asked = browser.act("click", name)
+    assert (asked["name"], asked["host"]) == (name, "127.0.0.1:8000")
+    assert after not in browser.call("read")["text"]
+    # Reading again made a new page token, and the old approval went with the old page.
+    assert browser.approve(name, asked) == {"error": "approval_not_valid"}
+    done = browser.approve(name, browser.act("click", name))
+    assert after in done["text"]
+    # Once: the same token does nothing more.
+    assert browser.approve(name, asked) == {"error": "approval_not_valid"}
+
+
+def test_an_approval_is_for_one_element_only(browser: _Browser) -> None:
+    browser.home()
+    asked = browser.act("click", "Buy now")
+    assert browser.approve("Delete account", asked) == {"error": "page_changed"}
+
+
+def test_sending_what_was_typed_waits_whatever_the_button_says(browser: _Browser) -> None:
+    browser.home()
+    browser.act("type", "Your email", text="someone@example.com")
+    browser.act("type", "Your message", text="hello")
+    asked = browser.act("click", "Enviar")
+    assert asked["needs_approval"] == "send" and asked["target"] == "127.0.0.1:8000"
+    assert ["Your message", "hello"] in asked["fields"]
+    assert "got email=someone%40example.com" in browser.approve("Enviar", asked)["text"]
+    browser.home()
+    browser.act("type", "Chat", text="hi")
+    asked = browser.act("click", "\u27a4")
+    assert (asked["needs_approval"], asked["fields"]) == ("send", [["Chat", "hi"]])
+
+
+def test_signing_in_waits_and_a_password_is_never_typed(browser: _Browser) -> None:
+    browser.home()
+    assert browser.act("click", "Enter here")["needs_approval"] == "account"
+    assert browser.act("type", "Password", text="x") == {"error": "secret_field"}
+
+
+def test_a_question_the_page_asks_is_answered_no_until_the_act_is_approved(
+    browser: _Browser,
+) -> None:
+    browser.home()
+    declined = browser.act("click", "Zap")
+    assert declined["dialogs"] == ["confirm: Really?"] and "zapped" not in declined["text"]
+    asked = browser.act("click", "Zap")
+    assert asked["needs_approval"] == "confirm"
+    assert "zapped" in browser.approve("Zap", asked)["text"]
+
+
+def test_a_long_page_arrives_in_parts_that_fit_a_reply(browser: _Browser) -> None:
+    whole, found = "", browser.call("open", url="http://127.0.0.1:8000/long")
+    for _ in range(20):
+        whole += found["text"]
+        if found["next"] is None:
+            break
+        found = browser.call("read", **{"from": found["next"]})
+    assert len(whole) == found["length"] > 30000
+    assert whole.count("\u05d0\u05d1\u05d2") == 9000
+
+
+def test_an_answer_starts_at_the_page_s_main_part(browser: _Browser) -> None:
+    found = browser.call("open", url="http://127.0.0.1:8000/main")
+    assert found["text"] == "# The story" and found["from"] == len("menu words") + 2
+    assert browser.call("read")["text"] == "menu words\n\n# The story"
+
+
+def test_a_picture_of_the_page(browser: _Browser) -> None:
+    browser.home()
+    shot = browser.call("screenshot")
+    picture = base64.b64decode(shot["data"])
+    assert picture[:3] == b"\xff\xd8\xff" and len(picture) == shot["bytes"]
+
+
+def test_addresses_that_are_not_the_web_are_refused(browser: _Browser) -> None:
+    for url in ("file:///etc/passwd", "chrome://settings", "http://a@b.example/", "javascript:1"):
+        assert browser.call("open", url=url) == {"error": "bad_address"}, url
+    assert browser.call("open", url="http://nowhere.invalid/")["error"] == "page_not_reached"
+
+
+def test_the_browser_listens_on_no_port_and_its_files_are_root_s(
+    browser: _Browser, image: str
+) -> None:
+    browser.home()
+    ports = _docker("exec", browser.container, "/bin/cat", "/proc/net/tcp", "/proc/net/tcp6")
+    listening = {
+        line.split()[1].rsplit(":", 1)[1]
+        for line in ports.stdout.decode().splitlines()
+        if len(line.split()) > 3 and line.split()[3] == "0A"
+    }
+    assert listening == {f"{8000:04X}"}
+    owners = _run(
+        image,
+        *("stat", "-c", "%u %a", "/opt/lucille-browser"),
+        *("/opt/lucille-browser/lucille-browser", "/opt/lucille-browser/walk.js"),
+        entrypoint="/usr/bin/env",
+    ).splitlines()
+    assert owners == ["0 755", "0 755", "0 644"]
