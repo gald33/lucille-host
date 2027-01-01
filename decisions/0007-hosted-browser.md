@@ -44,9 +44,11 @@ element, the address and every one of those values are still the same. What coun
 - the words on the element, in English and Hebrew;
 - whatever the words, submitting a form that is not a `GET`, or that holds a text area, or an e-mail,
   telephone, file or password field;
-- whatever the words, any click or Enter on a page where something was typed or chosen that is not a search.
+- whatever the words, any click or Enter on a page where something was typed that is not a search (choosing
+  from a list does not count).
 
-A plain link is followed, unless its words say pay or delete.
+A plain link is followed, unless its words say pay or delete. A link that stays on the page (`href="#"`) is
+judged as a button.
 
 **This is recognition, and it can miss.** A button with no word it knows, on a page where nothing was typed,
 is clicked. It also stops things that are harmless. It is a second line: nothing is signed in on this browser

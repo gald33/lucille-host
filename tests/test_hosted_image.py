@@ -345,6 +345,7 @@ _SITE = (
 <button onclick="o.textContent='paid'">Buy now</button>
 <button onclick="if(confirm('Sure?'))o.textContent='gone'">Delete account</button>
 <button onclick="if(confirm('Really?'))o.textContent='zapped'">Zap</button>
+<a href="#" onclick="o.textContent='posted it'">Post it</a> <a href="#part">Jump down</a>
 <form><input type=password placeholder=Password><button>Enter here</button></form>
 <select aria-label=Size><option>Small<option>Large</select>
 <span contenteditable aria-label=Chat style="display:inline-block;width:99px;height:20px"></span>
@@ -456,6 +457,7 @@ def test_a_harmless_act_is_done_and_a_number_from_an_old_page_is_not_used(
     assert "menu opened" in browser.act("click", "Show menu")["text"]
     assert browser.call("act", page=old, action="click", ref=1) == {"error": "page_changed"}
     assert 'Size" = "Large"' in browser.act("select", "Size", text="Large")["text"]
+    assert browser.act("click", "Jump down")["title"] == "Shop"
     assert browser.act("click", "Second page")["text"] == "at /two"
     assert browser.act("back")["title"] == "Shop"
     browser.act("type", "Find a thing", text="hats")
@@ -466,7 +468,11 @@ def test_a_harmless_act_is_done_and_a_number_from_an_old_page_is_not_used(
 
 @pytest.mark.parametrize(
     ("name", "what", "after"),
-    [("Buy now", "pay", "paid"), ("Delete account", "delete", "gone")],
+    [
+        ("Buy now", "pay", "paid"),
+        ("Delete account", "delete", "gone"),
+        ("Post it", "send", "posted it"),
+    ],
 )
 def test_an_act_that_pays_or_deletes_waits_for_its_own_approval(
     browser: _Browser, name: str, what: str, after: str

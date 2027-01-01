@@ -158,7 +158,11 @@
     const k = kind(e);
     if (S.asks.has(e)) return "confirm"; // it asked "are you sure?" last time, and was told no
     const words = clean([label(e), e.value && k === "button" ? e.value : ""].join(" "));
-    const plainLink = e.tagName === "A" && /^https?:/.test(e.href);
+    // A link that stays on this page (href="#") is a button drawn as a link.
+    const here = location.href.split("#")[0];
+    const plainLink =
+      e.tagName === "A" && /^https?:/.test(e.href) &&
+      !(e.href.includes("#") && e.href.split("#")[0] === here);
     if (action === "click") {
       if (k === "field" || k === "choice") return null;
       for (const [what, re] of Object.entries(WORDS)) {
@@ -248,8 +252,7 @@
     const want = clean(text).toLowerCase();
     const o = [...e.options].find((q) => clean(q.text).toLowerCase() === want || q.value === text);
     if (!o) return false;
-    e.value = o.value;
-    S.typed.set(e, true);
+    e.value = o.value; // a choice from the page's own list says nothing of the user's: not "typed"
     e.dispatchEvent(new Event("input", { bubbles: true }));
     e.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
